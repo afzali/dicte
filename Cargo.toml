@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/dicte-core",
+    "crates/dicte-engine-tinyasr",
+    "crates/dicte-platform",
+    "crates/dicte-cli",
+    "crates/dicte-desktop",
+]
+exclude = ["vendor/tinyasr"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+dicte-core = { path = "crates/dicte-core" }
+dicte-engine-tinyasr = { path = "crates/dicte-engine-tinyasr" }
+dicte-platform = { path = "crates/dicte-platform" }
+tinyasr = { path = "vendor/tinyasr" }
+
+anyhow = "1"
+crossbeam-channel = "0.5"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+log = "0.4"
+
+# Speech recognition is unusable without optimisation, even in debug builds.
+[profile.dev.package.tinyasr]
+opt-level = 3
+
+[profile.dev.package.dicte-core]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,13 @@
+[package]
+name = "dicte-engine-tinyasr"
+description = "TinyASR (Zipformer2) speech-recognition backend for Dicte."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dicte-core.workspace = true
+tinyasr.workspace = true
+anyhow.workspace = true
+log.workspace = true
+flate2 = "1"

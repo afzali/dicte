@@ -1,0 +1,98 @@
+//! `dicte-cli <file.wav> [language ...]`  transcribe a recording
+//! `dicte-cli --mic [language ...]`       transcribe the microphone until Enter is pressed
+//! `dicte-cli --models`                   list the models that were found
+//!
+//! Handy for checking a model on your own voice without the desktop app.
+
+use std::time::Instant;
+
+use anyhow::{bail, Context, Result};
+use dicte_core::engine::{Engine, EngineEvent, SessionOptions};
+use dicte_core::resample::Resampler;
+use dicte_core::{paths, SAMPLE_RATE};
+use dicte_engine_tinyasr::TinyAsrEngine;
+
+fn read_wav(path: &str) -> Result<Vec<f32>> {
+    let mut reader = hound::WavReader::open(path).with_context(|| format!("cannot open {path}"))?;
+    let spec = reader.spec();
+    let samples: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => reader.samples::<f32>().collect::<Result<_, _>>()?,
+        hound::SampleFormat::Int => {
+            let scale = (1i64 << (spec.bits_per_sample - 1)) as f32;
+            reader.samples::<i32>().map(|s| s.map(|v| v as f32 / scale)).collect::<Result<_, _>>()?
+        }
+    };
+    let ch = spec.channels.max(1) as usize;
+    let mono: Vec<f32> = samples.chunks(ch).map(|c| c.iter().sum::<f32>() / ch as f32).collect();
+    let mut out = Vec::new();
+    Resampler::new(spec.sample_rate, SAMPLE_RATE).process(&mono, &mut out);
+    Ok(out)
+}
+
+fn print(events: Vec<EngineEvent>) {
+    for e in events {
+        match e {
+            EngineEvent::Commit(t) => println!("{t}"),
+            EngineEvent::Language(l) => eprintln!("[language: {l}]"),
+            EngineEvent::Partial(_) => {}
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let dirs = paths::model_dirs();
+    let models = dicte_engine_tinyasr::discover(&dirs);
+    if args.first().map(String::as_str) == Some("--models") {
+        for m in &models {
+            println!("{}\t{}\t{:.1} MB", m.id, m.path.display(), m.size_bytes as f64 / 1e6);
+        }
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("--type") {
+        // Types the given text into the focused window after a few seconds: for testing insertion.
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        return dicte_platform::type_text(&args[1..].join(" "));
+    }
+    let Some(input) = args.first() else {
+        bail!("usage: dicte-cli <file.wav> | --mic | --models  [language ...]");
+    };
+    let Some(model) = models.first() else {
+        bail!("no model found; searched {dirs:?}");
+    };
+    let t = Instant::now();
+    let engine = TinyAsrEngine::load(model, &dirs, 0)?;
+    eprintln!("[model {} loaded in {:.2} s, languages {:?}]", model.id, t.elapsed().as_secs_f32(), engine.languages());
+    let options = SessionOptions { languages: args[1..].to_vec() };
+    let mut session = engine.start(&options);
+
+    if input == "--mic" {
+        let (capture, audio) = dicte_core::audio::Capture::start("")?;
+        eprintln!("[listening on {:?}; press Enter to stop]", capture.device_name);
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = std::io::stdin().read_line(&mut String::new());
+            let _ = stop_tx.send(());
+        });
+        while stop_rx.try_recv().is_err() {
+            if let Ok(chunk) = audio.recv_timeout(std::time::Duration::from_millis(100)) {
+                print(session.push(&chunk.pcm));
+            }
+        }
+        drop(capture);
+        print(session.finish());
+        return Ok(());
+    }
+
+    let pcm = read_wav(input)?;
+    let seconds = pcm.len() as f32 / SAMPLE_RATE as f32;
+    let t = Instant::now();
+    // Fed in 100 ms pieces, as the microphone would deliver it.
+    for piece in pcm.chunks(SAMPLE_RATE as usize / 10) {
+        print(session.push(piece));
+    }
+    print(session.finish());
+    let took = t.elapsed().as_secs_f32();
+    eprintln!("[{seconds:.1} s of audio in {took:.2} s, {:.1}x real time]", seconds / took);
+    Ok(())
+}

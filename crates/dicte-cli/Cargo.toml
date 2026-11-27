@@ -1,0 +1,17 @@
+[package]
+name = "dicte-cli"
+description = "Command-line tool: transcribe a WAV file or the microphone with Dicte's engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "dicte-cli"
+path = "src/main.rs"
+
+[dependencies]
+dicte-core.workspace = true
+dicte-engine-tinyasr.workspace = true
+dicte-platform.workspace = true
+anyhow.workspace = true
+hound = "3"

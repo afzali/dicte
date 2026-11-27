@@ -1,0 +1,234 @@
+// Shared look: colours, translated strings, icons and small controls.
+
+import "./fonts/Vazirmatn-Regular.ttf";
+import "./fonts/Vazirmatn-Medium.ttf";
+import "./fonts/Vazirmatn-Bold.ttf";
+
+export global Theme {
+    in property <bool> dark: true;
+    out property <color> bg: dark ? #0e1014 : #f4f5f8;
+    out property <color> sidebar: dark ? #13161c : #ffffff;
+    out property <color> card: dark ? #181c24 : #ffffff;
+    out property <color> card-hover: dark ? #1e232d : #f9fafc;
+    out property <color> field: dark ? #10131a : #f4f5f8;
+    out property <color> border: dark ? #262b36 : #e3e6ec;
+    out property <color> text: dark ? #eceef3 : #151821;
+    out property <color> muted: dark ? #8a92a6 : #677085;
+    out property <color> accent: #7c6cf6;
+    out property <color> accent-soft: dark ? #7c6cf62e : #7c6cf61f;
+    out property <color> on-accent: #ffffff;
+    out property <color> danger: #f0566a;
+    out property <color> ok: #3ecf8e;
+    out property <color> warn: #f5a524;
+    out property <string> font: "Vazirmatn";
+}
+
+// Translations. `lookup` is answered by the application; `rev` changes when the language does,
+// which makes every text that went through `t` update itself.
+export global Tr {
+    in property <int> rev: 0;
+    in property <bool> rtl: false;
+    pure callback lookup(string, int) -> string;
+    public pure function t(key: string) -> string {
+        return lookup(key, rev);
+    }
+}
+
+export global Icons {
+    out property <string> mic: "M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z";
+    out property <string> history: "M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z";
+    out property <string> book: "M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 4h5v8l-2.5-1.5L6 12V4z";
+    out property <string> settings: "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z";
+    out property <string> info: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z";
+    out property <string> copy: "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z";
+    out property <string> trash: "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
+    out property <string> search: "M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z";
+    out property <string> plus: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z";
+    out property <string> lock: "M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z";
+}
+
+export component Icon inherits Path {
+    in property <string> d;
+    in property <color> tint: Theme.text;
+    in property <length> size: 18px;
+    width: size;
+    height: size;
+    commands: d;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: tint;
+    stroke-width: 0px;
+}
+
+export component Label inherits Text {
+    color: Theme.text;
+    font-family: Theme.font;
+    font-size: 13px;
+    horizontal-alignment: Tr.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+    vertical-alignment: center;
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <color> tint: Theme.muted;
+    in property <color> hover-tint: Theme.text;
+    callback clicked();
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: touch.has-hover ? Theme.accent-soft : transparent;
+    animate background { duration: 120ms; }
+    Icon {
+        d: root.icon;
+        size: 16px;
+        tint: touch.has-hover ? root.hover-tint : root.tint;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    callback clicked();
+    height: 34px;
+    min-width: label.preferred-width + 32px;
+    horizontal-stretch: 0;
+    border-radius: 9px;
+    border-width: primary ? 0px : 1px;
+    border-color: danger ? Theme.danger.with-alpha(0.5) : Theme.border;
+    background: primary
+        ? (touch.pressed ? Theme.accent.darker(0.15) : touch.has-hover ? Theme.accent.brighter(0.1) : Theme.accent)
+        : (touch.has-hover ? Theme.card-hover : Theme.card);
+    animate background { duration: 120ms; }
+    label := Text {
+        text: root.text;
+        font-family: Theme.font;
+        font-size: 13px;
+        font-weight: 500;
+        color: root.primary ? Theme.on-accent : root.danger ? Theme.danger : Theme.text;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Toggle inherits Rectangle {
+    in-out property <bool> on;
+    callback toggled(bool);
+    width: 42px;
+    height: 24px;
+    border-radius: 12px;
+    background: on ? Theme.accent : Theme.border;
+    animate background { duration: 150ms; }
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: white;
+        x: root.on ? 21px : 3px;
+        y: 3px;
+        animate x { duration: 150ms; easing: ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.on = !root.on;
+            root.toggled(root.on);
+        }
+    }
+}
+
+// A row of mutually exclusive choices.
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> index;
+    callback picked(int);
+    height: 34px;
+    width: row.preferred-width + 6px;
+    border-radius: 9px;
+    background: Theme.field;
+    border-width: 1px;
+    border-color: Theme.border;
+    row := HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for option[i] in root.options: Rectangle {
+            border-radius: 7px;
+            min-width: seg-label.preferred-width + 26px;
+            background: i == root.index ? Theme.accent : seg-touch.has-hover ? Theme.accent-soft : transparent;
+            animate background { duration: 120ms; }
+            seg-label := Text {
+                text: option;
+                font-family: Theme.font;
+                font-size: 12px;
+                font-weight: 500;
+                color: i == root.index ? Theme.on-accent : Theme.text;
+            }
+            seg-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.index = i;
+                    root.picked(i);
+                }
+            }
+        }
+    }
+}
+
+export component Card inherits Rectangle {
+    border-radius: 14px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+// A settings line: title and hint on the reading side, the control on the other.
+export component Row inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    in property <bool> last: false;
+    min-height: max(58px, texts.preferred-height + 22px);
+    texts := VerticalLayout {
+        x: Tr.rtl ? holder.width + 34px : 18px;
+        width: parent.width - holder.width - 52px;
+        alignment: center;
+        spacing: 3px;
+        Label {
+            text: root.title;
+            font-size: 13.5px;
+            font-weight: 500;
+            wrap: word-wrap;
+        }
+        if root.hint != "": Label {
+            text: root.hint;
+            font-size: 12px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+    }
+    holder := HorizontalLayout {
+        x: Tr.rtl ? 18px : parent.width - self.width - 18px;
+        y: (parent.height - self.height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        @children
+    }
+    if !root.last: Rectangle {
+        x: 18px;
+        y: parent.height - 1px;
+        width: parent.width - 36px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+export component SectionTitle inherits Label {
+    font-size: 12px;
+    font-weight: 700;
+    color: Theme.muted;
+}

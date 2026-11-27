@@ -1,0 +1,110 @@
+# Dicte
+
+**English** · [فارسی](README.fa.md)
+
+Speak instead of typing, in any application. Fully offline.
+
+Hold a shortcut (Ctrl + Win by default), talk, release: the text appears wherever your cursor
+is: a browser, an editor, a chat window. Recognition runs on your own CPU with a ~30 MB model.
+Dicte contains no network code; nothing you say leaves the computer and no account is needed.
+
+## Features
+
+- Works in every text field, through a global shortcut or the small floating bar.
+- Hold-to-talk or press-to-toggle.
+- Live preview of what is being recognised, with punctuation and capitalisation.
+- Local history: what you said, when, and in which application. Audio is never stored.
+- Personal dictionary: fix words the model gets wrong, expand short phrases into longer text.
+- Multilingual recognition (decided by the model you pick) and a translatable interface.
+  English and Persian are included, with right-to-left layout.
+- Portable: one executable plus a `models` folder. Settings and history live in `data` next to it.
+
+## Status
+
+| Platform | State |
+|---|---|
+| Windows 10/11 (x64) | Working |
+| Android (voice keyboard) | In progress, see [`android/`](android) |
+| Linux, macOS | Planned; only `crates/dicte-platform` needs a backend |
+
+## Download
+
+A portable Windows build is on the [`builds` branch](../../tree/builds). Unzip it anywhere and
+run `dicte.exe`; nothing is installed. The English + Persian model is included.
+
+## Using it
+
+1. Put the cursor in any text field.
+2. Hold **Ctrl + Win** and speak. Release to finish. Or click the floating bar to start and stop.
+3. Click the language chip on the bar (`AUTO`, `FA`, `EN`) to fix the spoken language; one
+   language is faster and more accurate than automatic.
+
+Right-click the bar, or click the tray icon, to open the window with history, dictionary and
+settings.
+
+Text is inserted through the clipboard by default (your previous clipboard text is put back and
+the dictated text is kept out of the clipboard history). A key-by-key typing mode is available in
+Settings; it never touches the clipboard but is slower. Dicte cannot type into windows that run
+as administrator unless it runs as administrator too.
+
+## Models
+
+Dicte uses [TinyASR](https://github.com/dkaraush/tinyasr) models. The `models` folder next to the
+executable (or at the repository root when developing) needs:
+
+- one recogniser, e.g. `en-fa.tzf.gz` (English + Persian). TinyASR also publishes Arabic,
+  Russian/Ukrainian, Spanish/Italian/Portuguese, French/German, Chinese, Indonesian/Malay, Khmer
+  and Uzbek models.
+- `silero_vad.onnx.gz`
+
+Both come from the `models` folder of the TinyASR repository and may stay gzipped. Several
+recognisers can sit side by side; pick one in Settings.
+
+## Building
+
+Requires a recent stable Rust toolchain (1.94 or newer).
+
+```
+cargo build --release -p dicte-desktop
+```
+
+The executable is `target/release/dicte.exe`. To try a model without the interface:
+
+```
+cargo run --release -p dicte-cli -- recording.wav fa
+cargo run --release -p dicte-cli -- --mic
+```
+
+Run the tests with `cargo test --workspace`. Setting `DICTE_TEST_WAV` to a 16-bit WAV file makes
+Dicte use that file in place of the microphone, which is how the dictation flow is tested without
+speaking.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `crates/dicte-core` | Engine interface, microphone capture, resampling, text rules, settings, history. No OS-specific code. |
+| `crates/dicte-engine-tinyasr` | The TinyASR backend. Another local model is another crate implementing `dicte_core::engine::Engine`. |
+| `crates/dicte-platform` | Global shortcut, inserting text into the focused field, overlay window. One module per operating system. |
+| `crates/dicte-desktop` | The desktop application: Slint interface, tray icon, translations (`locales/*.toml`). |
+| `crates/dicte-cli` | Command-line transcription of a WAV file or the microphone. |
+| `crates/dicte-android` | The recogniser exposed to Android through JNI. |
+| `android/` | The Android app: a voice keyboard written in Kotlin. |
+| `vendor/tinyasr` | TinyASR source, unmodified. |
+
+## Translating
+
+Copy `crates/dicte-desktop/locales/fa.toml` to `<language code>.toml` and translate the
+right-hand sides. Drop the file into a `locales` folder next to the executable to use it without
+rebuilding, or add it to `BUILT_IN` in `crates/dicte-desktop/src/i18n.rs` to ship it.
+
+## Settings file
+
+`data/config.toml` is plain TOML and safe to edit by hand while Dicte is closed. Set
+`DICTE_DATA_DIR` or `DICTE_MODELS_DIR` to keep data or models elsewhere.
+
+## License
+
+GPL-3.0-or-later, as required by TinyASR and its models. Voice activity detection is
+[Silero VAD](https://github.com/snakers4/silero-vad) (MIT). The interface typeface is
+[Vazirmatn](https://github.com/rastikerdar/vazirmatn) (SIL Open Font License).

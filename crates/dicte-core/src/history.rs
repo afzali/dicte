@@ -1,0 +1,160 @@
+//! Local history of everything that was dictated, in one SQLite file next to the settings.
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use rusqlite::{params, Connection};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub id: i64,
+    /// Seconds since the Unix epoch (UTC).
+    pub timestamp: i64,
+    pub text: String,
+    /// Executable name of the application the text was typed into (e.g. `chrome.exe`).
+    pub app: String,
+    pub window_title: String,
+    pub language: String,
+    pub duration_ms: i64,
+    pub model: String,
+}
+
+/// A dictation about to be stored.
+#[derive(Clone, Debug, Default)]
+pub struct NewEntry {
+    pub timestamp: i64,
+    pub text: String,
+    pub app: String,
+    pub window_title: String,
+    pub language: String,
+    pub duration_ms: i64,
+    pub model: String,
+}
+
+pub struct History {
+    db: Connection,
+}
+
+impl History {
+    pub fn open(path: &Path) -> Result<History> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+        }
+        let db = Connection::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+        Self::init(db)
+    }
+
+    pub fn in_memory() -> Result<History> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(db: Connection) -> Result<History> {
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS entries (
+                 id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                 timestamp    INTEGER NOT NULL,
+                 text         TEXT    NOT NULL,
+                 app          TEXT    NOT NULL DEFAULT '',
+                 window_title TEXT    NOT NULL DEFAULT '',
+                 language     TEXT    NOT NULL DEFAULT '',
+                 duration_ms  INTEGER NOT NULL DEFAULT 0,
+                 model        TEXT    NOT NULL DEFAULT ''
+             );
+             CREATE INDEX IF NOT EXISTS entries_timestamp ON entries (timestamp DESC);",
+        )?;
+        Ok(History { db })
+    }
+
+    pub fn add(&self, e: &NewEntry) -> Result<i64> {
+        self.db.execute(
+            "INSERT INTO entries (timestamp, text, app, window_title, language, duration_ms, model)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![e.timestamp, e.text, e.app, e.window_title, e.language, e.duration_ms, e.model],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    /// Newest first. `query` filters on the text, application and window title; empty lists all.
+    pub fn list(&self, query: &str, limit: usize) -> Result<Vec<Entry>> {
+        let pattern = format!("%{}%", query.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let mut stmt = self.db.prepare(
+            "SELECT id, timestamp, text, app, window_title, language, duration_ms, model
+             FROM entries
+             WHERE text LIKE ?1 ESCAPE '\\' OR app LIKE ?1 ESCAPE '\\' OR window_title LIKE ?1 ESCAPE '\\'
+             ORDER BY timestamp DESC, id DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![pattern, limit as i64], |r| {
+            Ok(Entry {
+                id: r.get(0)?,
+                timestamp: r.get(1)?,
+                text: r.get(2)?,
+                app: r.get(3)?,
+                window_title: r.get(4)?,
+                language: r.get(5)?,
+                duration_ms: r.get(6)?,
+                model: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn delete(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM entries WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn clear(&self) -> Result<()> {
+        self.db.execute_batch("DELETE FROM entries; VACUUM;")?;
+        Ok(())
+    }
+
+    /// (number of dictations, total words, total milliseconds spoken)
+    pub fn totals(&self) -> Result<(i64, i64, i64)> {
+        let mut stmt = self.db.prepare("SELECT text, duration_ms FROM entries")?;
+        let mut count = 0;
+        let mut words = 0;
+        let mut ms = 0;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let text: String = r.get(0)?;
+            count += 1;
+            words += text.split_whitespace().count() as i64;
+            ms += r.get::<_, i64>(1)?;
+        }
+        Ok((count, words, ms))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(ts: i64, text: &str, app: &str) -> NewEntry {
+        NewEntry { timestamp: ts, text: text.into(), app: app.into(), duration_ms: 1000, ..Default::default() }
+    }
+
+    #[test]
+    fn lists_newest_first_and_searches() {
+        let h = History::in_memory().unwrap();
+        h.add(&entry(1, "hello world", "chrome.exe")).unwrap();
+        h.add(&entry(2, "سلام دنیا", "notepad.exe")).unwrap();
+        let all = h.list("", 10).unwrap();
+        assert_eq!(all.iter().map(|e| e.timestamp).collect::<Vec<_>>(), vec![2, 1]);
+        assert_eq!(h.list("دنیا", 10).unwrap().len(), 1);
+        assert_eq!(h.list("chrome", 10).unwrap()[0].text, "hello world");
+        assert_eq!(h.list("100%", 10).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn deletes_clears_and_totals() {
+        let h = History::in_memory().unwrap();
+        let a = h.add(&entry(1, "one two three", "")).unwrap();
+        h.add(&entry(2, "four", "")).unwrap();
+        assert_eq!(h.totals().unwrap(), (2, 4, 2000));
+        h.delete(a).unwrap();
+        assert_eq!(h.list("", 10).unwrap().len(), 1);
+        h.clear().unwrap();
+        assert_eq!(h.totals().unwrap(), (0, 0, 0));
+    }
+}

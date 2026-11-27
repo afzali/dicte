@@ -1,0 +1,6 @@
+/target
+/data
+/models/*
+!/models/README.md
+*.wav
+/dist
