@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dicte</string>
+    <string name="keyboard_name">Dicte voice typing</string>
+    <string name="tagline">Speak instead of typing. Everything stays on this phone: the app has no internet permission.</string>
+
+    <string name="kb_tap_to_speak">Tap to speak</string>
+    <string name="kb_listening">Listening…</string>
+    <string name="kb_loading">Loading the speech model…</string>
+    <string name="kb_needs_permission">Tap the microphone to allow recording</string>
+    <string name="kb_auto">AUTO</string>
+    <string name="kb_start">Start dictation</string>
+    <string name="kb_stop">Stop dictation</string>
+    <string name="kb_space">space</string>
+    <string name="kb_switch">Previous keyboard</string>
+    <string name="kb_backspace">Delete</string>
+    <string name="kb_enter">Enter</string>
+    <string name="kb_settings">Dicte settings</string>
+
+    <string name="setup_title">Get started</string>
+    <string name="step_keyboard">Turn on the Dicte keyboard</string>
+    <string name="step_microphone">Allow the microphone</string>
+    <string name="step_choose">Switch to Dicte when you want to speak</string>
+    <string name="setup_hint">While typing in any app, use the keyboard-switch button of your keyboard to bring Dicte up. The keyboard button on Dicte takes you back.</string>
+    <string name="turn_on">Turn on</string>
+    <string name="allow">Allow</string>
+    <string name="choose">Choose</string>
+    <string name="model_ready">Speech model ready: %1$s</string>
+    <string name="model_failed">The speech model could not be loaded: %1$s</string>
+
+    <string name="try_title">Try it</string>
+    <string name="try_hint">Tap here, switch to Dicte and speak</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="spoken_language">Spoken language</string>
+    <string name="spoken_language_hint">One language is faster and more accurate than automatic.</string>
+    <string name="automatic">Automatic</string>
+    <string name="auto_start">Start listening when the keyboard opens</string>
+    <string name="auto_return">Return to the previous keyboard when done</string>
+    <string name="trailing_space">Add a space after each sentence</string>
+    <string name="keep_history">Keep history (text only, on this phone)</string>
+
+    <string name="dictionary_title">Dictionary</string>
+    <string name="dictionary_hint">Whenever Dicte hears the first text, it writes the second.</string>
+    <string name="rule_from">When I say…</string>
+    <string name="rule_to">Write…</string>
+    <string name="add">Add</string>
+    <string name="no_rules">No words yet</string>
+
+    <string name="history_title">History</string>
+    <string name="no_history">What you dictate shows up here.</string>
+    <string name="clear_all">Clear all</string>
+    <string name="tap_again">Tap again to confirm</string>
+    <string name="copy">Copy</string>
+    <string name="delete">Delete</string>
+
+    <string name="about">Free software (GPL-3.0). Speech recognition by TinyASR, voice detection by Silero VAD, typeface Vazirmatn.</string>
+</resources>

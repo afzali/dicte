@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+# Produced by build-native.ps1
+app/src/main/jniLibs/
+app/src/main/assets/models/

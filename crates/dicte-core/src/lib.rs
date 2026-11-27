@@ -3,10 +3,13 @@
 //! Nothing in this crate touches the network. Audio comes from the microphone, goes through a
 //! local [`engine::Engine`], and the resulting text is handed back to the host application.
 
+#[cfg(feature = "audio")]
 pub mod audio;
 pub mod config;
+#[cfg(feature = "audio")]
 pub mod dictation;
 pub mod engine;
+#[cfg(feature = "history")]
 pub mod history;
 pub mod paths;
 pub mod resample;

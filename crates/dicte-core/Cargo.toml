@@ -11,5 +11,12 @@ crossbeam-channel.workspace = true
 serde.workspace = true
 toml.workspace = true
 log.workspace = true
-cpal = "0.15"
-rusqlite = { version = "0.32", features = ["bundled"] }
+cpal = { version = "0.15", optional = true }
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+
+[features]
+default = ["audio", "history"]
+# Microphone capture and the dictation worker built on it.
+audio = ["dep:cpal"]
+# The SQLite history store.
+history = ["dep:rusqlite"]

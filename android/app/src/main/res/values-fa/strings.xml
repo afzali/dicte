@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">دیکته</string>
+    <string name="keyboard_name">تایپ صوتی دیکته</string>
+    <string name="tagline">به‌جای تایپ کردن حرف بزنید. همه‌چیز روی همین گوشی می‌ماند: برنامه اصلاً مجوز اینترنت ندارد.</string>
+
+    <string name="kb_tap_to_speak">برای صحبت لمس کنید</string>
+    <string name="kb_listening">در حال شنیدن…</string>
+    <string name="kb_loading">بارگذاری مدل گفتار…</string>
+    <string name="kb_needs_permission">برای اجازه‌ی ضبط، میکروفون را لمس کنید</string>
+    <string name="kb_auto">خودکار</string>
+    <string name="kb_start">شروع دیکته</string>
+    <string name="kb_stop">پایان دیکته</string>
+    <string name="kb_space">فاصله</string>
+    <string name="kb_switch">کیبورد قبلی</string>
+    <string name="kb_backspace">پاک کردن</string>
+    <string name="kb_enter">اینتر</string>
+    <string name="kb_settings">تنظیمات دیکته</string>
+
+    <string name="setup_title">شروع کار</string>
+    <string name="step_keyboard">کیبورد دیکته را فعال کنید</string>
+    <string name="step_microphone">اجازه‌ی میکروفون بدهید</string>
+    <string name="step_choose">هر وقت خواستید حرف بزنید به دیکته بروید</string>
+    <string name="setup_hint">هنگام تایپ در هر برنامه، با دکمه‌ی تغییر کیبورد به دیکته بیایید. دکمه‌ی کیبورد روی دیکته شما را به کیبورد قبلی برمی‌گرداند.</string>
+    <string name="turn_on">فعال کردن</string>
+    <string name="allow">اجازه دادن</string>
+    <string name="choose">انتخاب</string>
+    <string name="model_ready">مدل گفتار آماده است: %1$s</string>
+    <string name="model_failed">بارگذاری مدل گفتار ناموفق بود: %1$s</string>
+
+    <string name="try_title">امتحان کنید</string>
+    <string name="try_hint">اینجا را لمس کنید، به دیکته بروید و حرف بزنید</string>
+
+    <string name="settings_title">تنظیمات</string>
+    <string name="spoken_language">زبان گفتار</string>
+    <string name="spoken_language_hint">انتخاب یک زبان از حالت خودکار سریع‌تر و دقیق‌تر است.</string>
+    <string name="automatic">خودکار</string>
+    <string name="auto_start">با باز شدن کیبورد شنیدن شروع شود</string>
+    <string name="auto_return">بعد از پایان به کیبورد قبلی برگردد</string>
+    <string name="trailing_space">بعد از هر جمله فاصله بگذارد</string>
+    <string name="keep_history">نگه داشتن تاریخچه (فقط متن، روی همین گوشی)</string>
+
+    <string name="dictionary_title">واژه‌نامه</string>
+    <string name="dictionary_hint">هر وقت دیکته متن اول را بشنود، متن دوم را می‌نویسد.</string>
+    <string name="rule_from">وقتی می‌گویم…</string>
+    <string name="rule_to">بنویس…</string>
+    <string name="add">افزودن</string>
+    <string name="no_rules">هنوز واژه‌ای اضافه نشده</string>
+
+    <string name="history_title">تاریخچه</string>
+    <string name="no_history">هر چه دیکته کنید اینجا می‌آید.</string>
+    <string name="clear_all">پاک کردن همه</string>
+    <string name="tap_again">برای تأیید دوباره لمس کنید</string>
+    <string name="copy">کپی</string>
+    <string name="delete">حذف</string>
+
+    <string name="about">نرم‌افزار آزاد (GPL-3.0). تشخیص گفتار با TinyASR، تشخیص صدا با Silero VAD، قلم وزیرمتن.</string>
+</resources>

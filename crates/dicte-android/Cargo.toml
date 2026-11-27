@@ -1,0 +1,14 @@
+[package]
+name = "dicte-android"
+description = "Dicte's recogniser and text rules exposed to the Android app through JNI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+dicte-core.workspace = true
+dicte-engine-tinyasr.workspace = true
+jni = "0.21"

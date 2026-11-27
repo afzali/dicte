@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0E1014</color>
+    <color name="card">#181C24</color>
+    <color name="field">#10131A</color>
+    <color name="border">#262B36</color>
+    <color name="ink">#ECEEF3</color>
+    <color name="muted">#8A92A6</color>
+    <color name="accent_soft">#337C6CF6</color>
+    <color name="kb_bg">#13161C</color>
+    <color name="key">#232833</color>
+</resources>

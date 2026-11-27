@@ -1243,6 +1243,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dicte-android"
+version = "0.1.0"
+dependencies = [
+ "dicte-core",
+ "dicte-engine-tinyasr",
+ "jni 0.21.1",
+]
+
+[[package]]
 name = "dicte-cli"
 version = "0.1.0"
 dependencies = [

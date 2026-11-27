@@ -6,6 +6,7 @@ members = [
     "crates/dicte-platform",
     "crates/dicte-cli",
     "crates/dicte-desktop",
+    "crates/dicte-android",
 ]
 exclude = ["vendor/tinyasr"]
 
@@ -15,7 +16,7 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
-dicte-core = { path = "crates/dicte-core" }
+dicte-core = { path = "crates/dicte-core", default-features = false }
 dicte-engine-tinyasr = { path = "crates/dicte-engine-tinyasr" }
 dicte-platform = { path = "crates/dicte-platform" }
 tinyasr = { path = "vendor/tinyasr" }
