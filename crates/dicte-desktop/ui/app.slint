@@ -169,6 +169,7 @@ export component MainWindow inherits Window {
     in-out property <int> mode-index;
     in property <[string]> models;
     in-out property <int> model-index;
+    in property <string> model-note;
     in property <[string]> rec-languages;
     in-out property <int> rec-language-index;
     in property <[string]> mics;
@@ -654,9 +655,9 @@ export component MainWindow inherits Window {
                     VerticalLayout {
                         Row {
                             title: Tr.t("Speech model");
-                            hint: Tr.t("Model files live in the models folder next to Dicte.");
+                            hint: root.model-note != "" ? root.model-note : Tr.t("Each model covers a few languages. One you do not have yet is downloaded when you pick it.");
                             ComboBox {
-                                width: 190px;
+                                width: 340px;
                                 model: root.models;
                                 current-index <=> root.model-index;
                                 selected => { root.changed("model", self.current-index); }
@@ -761,7 +762,7 @@ export component MainWindow inherits Window {
                             font-weight: 700;
                         }
                         Label {
-                            text: Tr.t("Speak instead of typing, in any application. Everything happens on this computer: Dicte has no network code, sends nothing anywhere and needs no account.");
+                            text: Tr.t("Speak instead of typing, in any application. Recognition happens on this computer: nothing you say is sent anywhere and no account is needed. Dicte goes online only when you ask it to download a speech model.");
                             color: Theme.muted;
                             wrap: word-wrap;
                         }

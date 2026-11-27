@@ -6,7 +6,8 @@ Speak instead of typing, in any application. Fully offline.
 
 Hold a shortcut (Ctrl + Win by default), talk, release: the text appears wherever your cursor
 is: a browser, an editor, a chat window. Recognition runs on your own CPU with a ~30 MB model.
-Dicte contains no network code; nothing you say leaves the computer and no account is needed.
+Nothing you say leaves the computer and no account is needed. The only time Dicte goes online
+is when you ask it to download another speech model.
 
 ## Features
 
@@ -15,7 +16,8 @@ Dicte contains no network code; nothing you say leaves the computer and no accou
 - Live preview of what is being recognised, with punctuation and capitalisation.
 - Local history: what you said, when, and in which application. Audio is never stored.
 - Personal dictionary: fix words the model gets wrong, expand short phrases into longer text.
-- Multilingual recognition (decided by the model you pick) and a translatable interface.
+- Nine speech models covering 15 languages: pick one in Settings and it is downloaded on the
+  spot. The interface is translatable too.
   English and Persian are included, with right-to-left layout.
 - Portable: one executable plus a `models` folder. Settings and history live in `data` next to it.
 
@@ -29,12 +31,12 @@ Dicte contains no network code; nothing you say leaves the computer and no accou
 
 ## Download
 
-Builds are on the [`builds` branch](../../tree/builds); both include the English + Persian model.
+Get the latest build from the [Releases page](../../releases/latest). Both include the
+English + Persian model.
 
-- **Windows:** unzip `Dicte-0.1.0-windows-x64.zip` anywhere and run `dicte.exe`. Nothing is
-  installed.
-- **Android:** install `Dicte-0.1.0-android-debug.apk`, open Dicte and follow the three set-up
-  steps. It is a preview build signed with a debug key.
+- **Windows:** unzip `Dicte-windows-x64.zip` anywhere and run `dicte.exe`. Nothing is installed.
+- **Android:** install `Dicte-android-preview.apk`, open Dicte and follow the set-up steps. It is
+  a preview build signed with a debug key.
 
 ## Using it
 
@@ -61,8 +63,10 @@ executable (or at the repository root when developing) needs:
   and Uzbek models.
 - `silero_vad.onnx.gz`
 
-Both come from the `models` folder of the TinyASR repository and may stay gzipped. Several
-recognisers can sit side by side; pick one in Settings.
+The desktop app lists every TinyASR model under Settings → Speech model and downloads the one
+you pick (about 30 MB, straight from the TinyASR repository; `HTTPS_PROXY` is honoured). You can
+also copy files into the folder by hand: they come from the `models` folder of the TinyASR
+repository and may stay gzipped. On Android the model is bundled with the app for now.
 
 ## Building
 

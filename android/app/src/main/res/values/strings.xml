@@ -21,7 +21,8 @@
     <string name="step_keyboard">Turn on the Dicte keyboard</string>
     <string name="step_microphone">Allow the microphone</string>
     <string name="step_choose">Switch to Dicte when you want to speak</string>
-    <string name="setup_hint">While typing in any app, use the keyboard-switch button of your keyboard to bring Dicte up. The keyboard button on Dicte takes you back.</string>
+    <string name="setup_hint">In any other app there are three ways to bring Dicte up: the “Dicte” tile in quick settings (swipe down from the top; add it once with the pencil button), the small keyboard icon in a bottom corner of the screen while a keyboard is open, or a long press on the space bar in Gboard. The keyboard button on Dicte takes you back.</string>
+    <string name="tile_label">Dicte</string>
     <string name="turn_on">Turn on</string>
     <string name="allow">Allow</string>
     <string name="choose">Choose</string>
@@ -29,7 +30,7 @@
     <string name="model_failed">The speech model could not be loaded: %1$s</string>
 
     <string name="try_title">Try it</string>
-    <string name="try_hint">Tap here, switch to Dicte and speak</string>
+    <string name="try_hint">Tap here, pick Dicte and speak</string>
 
     <string name="settings_title">Settings</string>
     <string name="spoken_language">Spoken language</string>

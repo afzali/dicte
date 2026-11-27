@@ -11,3 +11,8 @@ tinyasr.workspace = true
 anyhow.workspace = true
 log.workspace = true
 flate2 = "1"
+ureq = { version = "2.10", optional = true }
+
+[features]
+# Fetching catalog models over HTTPS. Off by default: only the desktop app offers it.
+download = ["dep:ureq"]

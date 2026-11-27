@@ -21,7 +21,8 @@
     <string name="step_keyboard">کیبورد دیکته را فعال کنید</string>
     <string name="step_microphone">اجازه‌ی میکروفون بدهید</string>
     <string name="step_choose">هر وقت خواستید حرف بزنید به دیکته بروید</string>
-    <string name="setup_hint">هنگام تایپ در هر برنامه، با دکمه‌ی تغییر کیبورد به دیکته بیایید. دکمه‌ی کیبورد روی دیکته شما را به کیبورد قبلی برمی‌گرداند.</string>
+    <string name="setup_hint">در برنامه‌های دیگر سه راه برای آوردن دیکته هست: کاشی «دیکته» در تنظیمات سریع (از بالای صفحه پایین بکشید؛ یک بار با دکمه‌ی مداد اضافه‌اش کنید)، آیکن کوچک کیبورد در گوشه‌ی پایین صفحه وقتی کیبورد باز است، یا نگه داشتن کلید فاصله در Gboard. دکمه‌ی کیبورد روی دیکته شما را به کیبورد قبلی برمی‌گرداند.</string>
+    <string name="tile_label">دیکته</string>
     <string name="turn_on">فعال کردن</string>
     <string name="allow">اجازه دادن</string>
     <string name="choose">انتخاب</string>
@@ -29,7 +30,7 @@
     <string name="model_failed">بارگذاری مدل گفتار ناموفق بود: %1$s</string>
 
     <string name="try_title">امتحان کنید</string>
-    <string name="try_hint">اینجا را لمس کنید، به دیکته بروید و حرف بزنید</string>
+    <string name="try_hint">اینجا را لمس کنید، دیکته را انتخاب کنید و حرف بزنید</string>
 
     <string name="settings_title">تنظیمات</string>
     <string name="spoken_language">زبان گفتار</string>

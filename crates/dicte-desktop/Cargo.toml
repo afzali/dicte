@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 dicte-core = { workspace = true, features = ["audio", "history"] }
-dicte-engine-tinyasr.workspace = true
+dicte-engine-tinyasr = { workspace = true, features = ["download"] }
 dicte-platform.workspace = true
 anyhow.workspace = true
 log.workspace = true

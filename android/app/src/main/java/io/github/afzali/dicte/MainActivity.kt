@@ -56,6 +56,17 @@ class MainActivity : Activity() {
             getSystemService(InputMethodManager::class.java).showInputMethodPicker()
         }
 
+        // Tapping the test field while another keyboard is active brings up the chooser, so
+        // nobody has to hunt for their keyboard's switch button.
+        val tryField = findViewById<EditText>(R.id.try_field)
+        val offerDicte = {
+            if (keyboardEnabled() && !keyboardSelected()) {
+                tryField.postDelayed({ getSystemService(InputMethodManager::class.java).showInputMethodPicker() }, 350)
+            }
+        }
+        tryField.setOnFocusChangeListener { _, focused -> if (focused) offerDicte() }
+        tryField.setOnClickListener { offerDicte() }
+
         bindSwitch(R.id.auto_start, prefs.autoStart) { prefs.autoStart = it }
         bindSwitch(R.id.auto_return, prefs.autoReturn) { prefs.autoReturn = it }
         bindSwitch(R.id.trailing_space, prefs.trailingSpace) { prefs.trailingSpace = it }

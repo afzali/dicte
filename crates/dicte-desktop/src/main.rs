@@ -63,6 +63,9 @@ enum UiEvent {
     ModelLoaded { models: Vec<ModelFile>, id: String, languages: Vec<String> },
     ModelMissing { models: Vec<ModelFile> },
     ModelFailed { models: Vec<ModelFile>, message: String },
+    DownloadProgress { id: String, percent: u32 },
+    DownloadDone { id: String },
+    DownloadFailed { message: String },
     Tray(tray::TrayAction),
 }
 
@@ -80,6 +83,10 @@ struct UiState {
     model: ModelState,
     mics: Vec<String>,
     shortcuts: Vec<Vec<String>>,
+    /// The entries of the model list: id and whether the file is on disk.
+    model_rows: Vec<(String, bool)>,
+    /// The model being downloaded, if any.
+    downloading: Option<String>,
     search: String,
     bar_handle: Option<isize>,
     shown_level: f32,
@@ -250,6 +257,23 @@ fn language_name(code: &str) -> &str {
     }
 }
 
+/// How a model appears in the settings list: its languages, plus its size if it has to be
+/// downloaded first.
+fn model_label(i18n: &I18n, id: &str, installed: bool) -> String {
+    let entry = dicte_engine_tinyasr::CATALOG.iter().find(|e| e.id == id);
+    let name = match entry {
+        Some(e) => e.languages.iter().map(|code| i18n.t(language_name(code))).collect::<Vec<_>>().join(" + "),
+        None => id.to_string(),
+    };
+    match entry {
+        Some(e) if !installed => {
+            let size = i18n.digits(&format!("{:.0}", e.size_bytes as f64 / 1_048_576.0));
+            format!("{name}  ·  {} {size} MB", i18n.t("Download"))
+        }
+        _ => name,
+    }
+}
+
 /// The end of a long text, cut at a word, for the bar's preview.
 fn tail(text: &str, max_chars: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
@@ -371,6 +395,31 @@ impl App {
                 self.refresh_settings();
                 self.refresh_status();
                 self.show_error("Could not load the model");
+            }
+            UiEvent::DownloadProgress { id, percent } => {
+                let i18n = self.i18n.borrow();
+                let note = i18n
+                    .t("Downloading {model}… {percent}%")
+                    .replace("{model}", &model_label(&i18n, &id, true))
+                    .replace("{percent}", &percent.to_string());
+                let mark = if i18n.rtl() { "\u{200F}" } else { "" };
+                self.main.set_model_note(format!("{mark}{}", i18n.digits(&note)).into());
+            }
+            UiEvent::DownloadDone { id } => {
+                self.state.borrow_mut().downloading = None;
+                self.main.set_model_note("".into());
+                self.update_config(|c| c.recognition.model = id);
+                self.state.borrow_mut().model = ModelState::Loading;
+                self.set_bar_state(BAR_LOADING);
+                self.refresh_status();
+                load_model(self.shared.clone(), self.dictation.clone());
+            }
+            UiEvent::DownloadFailed { message } => {
+                log::error!("{message}");
+                self.state.borrow_mut().downloading = None;
+                self.main.set_model_note(format!("{}: {message}", self.tr("Download failed")).into());
+                // The list goes back to the model that is actually in use.
+                self.apply_selections();
             }
             UiEvent::Tray(tray::TrayAction::Open) => self.open_main(),
             UiEvent::Tray(tray::TrayAction::Quit) => {
@@ -608,11 +657,26 @@ impl App {
         st.shortcuts = shortcuts;
         m.set_mode_index(if config.hotkey.mode == HotkeyMode::Hold { 0 } else { 1 });
 
-        m.set_models(strings(st.models.iter().map(|x| x.id.clone())));
-        m.set_model_index(st.models.iter().position(|x| x.id == config.recognition.model).unwrap_or(0) as i32);
+        // Installed models first, then the ones that can be downloaded.
+        let mut rows: Vec<(String, bool)> = st.models.iter().map(|x| (x.id.clone(), true)).collect();
+        for entry in dicte_engine_tinyasr::CATALOG {
+            if !rows.iter().any(|(id, _)| id == entry.id) {
+                rows.push((entry.id.to_string(), false));
+            }
+        }
+        m.set_models(strings(rows.iter().map(|(id, installed)| model_label(&i18n, id, *installed))));
+        m.set_model_index(rows.iter().position(|(id, _)| *id == config.recognition.model).unwrap_or(0) as i32);
+        st.model_rows = rows;
 
         let mut languages = vec![i18n.t("Automatic")];
-        languages.extend(st.engine_languages.iter().map(|code| i18n.t(language_name(code))));
+        languages.extend(st.engine_languages.iter().map(|code| {
+            // A regional variant keeps its tag so the entries can be told apart: "Arabic (EG)".
+            let name = i18n.t(language_name(code));
+            match code.split_once(['-', '_']) {
+                Some((_, variant)) => format!("{name} ({variant})"),
+                None => name,
+            }
+        }));
         m.set_rec_languages(strings(languages));
         let selected = config.recognition.languages.first().and_then(|c| st.engine_languages.iter().position(|l| l == c));
         m.set_rec_language_index(selected.map_or(0, |i| i as i32 + 1));
@@ -632,11 +696,15 @@ impl App {
         self.bar.set_lang(self.bar_language_label().into());
         // A drop-down goes back to its first entry when its list is replaced, and does so after
         // this function returns; select the right entries again once it has.
-        slint::Timer::single_shot(Duration::from_millis(1), || {
-            if let Some(app) = APP.with(|a| a.borrow().clone()) {
-                app.apply_selections();
-            }
-        });
+        // (It does so when it next processes its own change notifications, which can be a few
+        // frames away, hence the second, later pass.)
+        for delay in [1, 250] {
+            slint::Timer::single_shot(Duration::from_millis(delay), || {
+                if let Some(app) = APP.with(|a| a.borrow().clone()) {
+                    app.apply_selections();
+                }
+            });
+        }
     }
 
     /// Points every drop-down of the settings page at the current setting.
@@ -646,7 +714,7 @@ impl App {
         let m = &self.main;
         m.set_ui_language_index(self.i18n.borrow().current_index() as i32);
         m.set_shortcut_index(st.shortcuts.iter().position(|k| *k == config.hotkey.keys).unwrap_or(0) as i32);
-        m.set_model_index(st.models.iter().position(|x| x.id == config.recognition.model).unwrap_or(0) as i32);
+        m.set_model_index(st.model_rows.iter().position(|(id, _)| *id == config.recognition.model).unwrap_or(0) as i32);
         let language = config.recognition.languages.first().and_then(|c| st.engine_languages.iter().position(|l| l == c));
         m.set_rec_language_index(language.map_or(0, |i| i as i32 + 1));
         let mic = st.mics.iter().position(|n| *n == config.audio.input_device);
@@ -712,7 +780,11 @@ impl App {
                 self.refresh_status();
             }
             "model" => {
-                let Some(id) = self.state.borrow().models.get(index).map(|m| m.id.clone()) else { return };
+                let Some((id, installed)) = self.state.borrow().model_rows.get(index).cloned() else { return };
+                if !installed {
+                    self.start_download(id);
+                    return;
+                }
                 if id == self.shared.config().recognition.model {
                     return;
                 }
@@ -747,6 +819,30 @@ impl App {
             }
             other => log::warn!("unknown setting {other}"),
         }
+    }
+
+    /// Fetches a catalog model in the background; it is loaded when the download finishes.
+    fn start_download(&self, id: String) {
+        if self.state.borrow().downloading.is_some() {
+            self.apply_selections();
+            return;
+        }
+        self.state.borrow_mut().downloading = Some(id.clone());
+        post(UiEvent::DownloadProgress { id: id.clone(), percent: 0 });
+        std::thread::spawn(move || {
+            let mut last = 0;
+            let result = dicte_engine_tinyasr::download(&id, &paths::default_models_dir(), &mut |received, total| {
+                let percent = (received * 100 / total.max(1)) as u32;
+                if percent != last {
+                    last = percent;
+                    post(UiEvent::DownloadProgress { id: id.clone(), percent });
+                }
+            });
+            match result {
+                Ok(_) => post(UiEvent::DownloadDone { id }),
+                Err(e) => post(UiEvent::DownloadFailed { message: format!("{e:#}") }),
+            }
+        });
     }
 
     fn connect(self: &Rc<Self>) {
@@ -940,6 +1036,8 @@ fn main() -> anyhow::Result<()> {
             model: ModelState::Loading,
             mics: audio::input_devices(),
             shortcuts: Vec::new(),
+            model_rows: Vec::new(),
+            downloading: None,
             search: String::new(),
             bar_handle: None,
             shown_level: 0.0,

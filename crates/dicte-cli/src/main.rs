@@ -1,6 +1,7 @@
 //! `dicte-cli <file.wav> [language ...]`  transcribe a recording
 //! `dicte-cli --mic [language ...]`       transcribe the microphone until Enter is pressed
 //! `dicte-cli --models`                   list the models that were found
+//! `dicte-cli --download <id>`            fetch a model from the TinyASR repository
 //!
 //! Handy for checking a model on your own voice without the desktop app.
 
@@ -47,6 +48,21 @@ fn main() -> Result<()> {
         for m in &models {
             println!("{}\t{}\t{:.1} MB", m.id, m.path.display(), m.size_bytes as f64 / 1e6);
         }
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("--download") {
+        // Fetches a catalog model into the models folder.
+        let Some(id) = args.get(1) else { bail!("usage: dicte-cli --download <model id>") };
+        let dir = paths::default_models_dir();
+        let mut last = 0;
+        let path = dicte_engine_tinyasr::download(id, &dir, &mut |received, total| {
+            let percent = received * 100 / total.max(1);
+            if percent / 10 != last / 10 {
+                eprintln!("[{percent}%]");
+            }
+            last = percent;
+        })?;
+        println!("{}", path.display());
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("--type") {

@@ -14,6 +14,12 @@
         <item name="android:fontFamily">@font/vazirmatn</item>
     </style>
 
+    <style name="Theme.Dicte.Invisible" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
     <style name="Card">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>

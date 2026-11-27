@@ -29,6 +29,12 @@ pub fn history_file() -> PathBuf {
     data_dir().join("history.sqlite")
 }
 
+/// Where downloaded models are saved: the first existing models folder, or a new `models`
+/// folder next to the executable.
+pub fn default_models_dir() -> PathBuf {
+    model_dirs().into_iter().next().unwrap_or_else(|| exe_dir().join("models"))
+}
+
 /// Folders searched for model files, most specific first.
 ///
 /// Besides the folder next to the executable, its parents are searched too, so a development
