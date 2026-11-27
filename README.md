@@ -24,13 +24,17 @@ Dicte contains no network code; nothing you say leaves the computer and no accou
 | Platform | State |
 |---|---|
 | Windows 10/11 (x64) | Working |
-| Android (voice keyboard) | In progress, see [`android/`](android) |
+| Android 8+ (voice keyboard) | Preview, see [`android/`](android) |
 | Linux, macOS | Planned; only `crates/dicte-platform` needs a backend |
 
 ## Download
 
-A portable Windows build is on the [`builds` branch](../../tree/builds). Unzip it anywhere and
-run `dicte.exe`; nothing is installed. The English + Persian model is included.
+Builds are on the [`builds` branch](../../tree/builds); both include the English + Persian model.
+
+- **Windows:** unzip `Dicte-0.1.0-windows-x64.zip` anywhere and run `dicte.exe`. Nothing is
+  installed.
+- **Android:** install `Dicte-0.1.0-android-debug.apk`, open Dicte and follow the three set-up
+  steps. It is a preview build signed with a debug key.
 
 ## Using it
 
