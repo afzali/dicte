@@ -2,8 +2,10 @@
 //! `dicte-cli --mic [language ...]`       transcribe the microphone until Enter is pressed
 //! `dicte-cli --models`                   list the models that were found
 //! `dicte-cli --download <id>`            fetch a model from the TinyASR repository
-//! `dicte-cli --transcribe <file> [workers] [--timestamps] [--md] [language ...]`
+//! `dicte-cli --transcribe <file> [workers] [--timestamps] [--md] [--speakers] [language ...]`
 //!                                        transcribe any audio file on several threads
+//! `dicte-cli --only-me <reading.wav> <dictation.wav> [normal|strict]`
+//!                                        dictate a recording keeping only one voice's words
 //!
 //! Handy for checking a model on your own voice without the desktop app.
 
@@ -53,10 +55,11 @@ fn print(events: Vec<EngineEvent>) {
     }
 }
 
-/// `--transcribe <file> [workers] [--timestamps] [--md] [language ...]`
+/// `--transcribe <file> [workers] [--timestamps] [--md] [--speakers] [language ...]`
 fn transcribe(args: &[String], dirs: &[std::path::PathBuf], models: &[dicte_core::engine::ModelFile]) -> Result<()> {
-    use dicte_core::files::{transcribe_file, write_transcript, Layout, Line};
-    let Some(path) = args.first() else { bail!("usage: dicte-cli --transcribe <file> [workers] [--timestamps] [--md]") };
+    use dicte_core::files::{decode_all, split_by_speaker, transcribe_file};
+    use dicte_core::transcript::{paragraphs, Layout, Line, Transcript};
+    let Some(path) = args.first() else { bail!("usage: dicte-cli --transcribe <file> [workers] [--timestamps] [--md] [--speakers]") };
     let workers: usize = args.get(1).and_then(|w| w.parse().ok()).unwrap_or(2);
     let flag = |f: &str| args.iter().any(|a| a == f);
     let languages: Vec<String> = args.iter().skip(1).filter(|a| a.len() <= 3 && !a.starts_with('-') && a.parse::<usize>().is_err()).cloned().collect();
@@ -74,21 +77,79 @@ fn transcribe(args: &[String], dirs: &[std::path::PathBuf], models: &[dicte_core
     })?;
     let took = started.elapsed().as_secs_f32();
     let audio = segments.last().map_or(0.0, |s| s.end);
-    let lines: Vec<Line> = segments
+    let mut names = Vec::new();
+    let pieces = if flag("--speakers") {
+        let dir = dicte_core::speaker::find_models(dirs).ok_or_else(|| anyhow::anyhow!("no speaker models found"))?;
+        let t = Instant::now();
+        let pcm = decode_all(std::path::Path::new(path), &cancel)?;
+        let found = dicte_core::speaker::diarize(&dir, &pcm, None)?;
+        eprintln!("[{} speakers found in {:.1} s]", found.count, t.elapsed().as_secs_f32());
+        names = (1..=found.count).map(|n| format!("Speaker {n}")).collect();
+        split_by_speaker(segments, |t| found.at(t))
+    } else {
+        segments.into_iter().map(|s| (s, None)).collect()
+    };
+    let lines: Vec<Line> = pieces
         .iter()
-        .map(|s| Line {
+        .map(|(s, speaker)| Line {
             start: s.start,
             end: s.end,
             text: s.text.clone(),
+            speaker: *speaker,
             check: s.words.iter().filter(|w| w.is_uncertain()).map(|w| (w.text.clone(), None)).collect(),
         })
         .collect();
-    let layout = Layout { timestamps: flag("--timestamps"), markdown: flag("--md"), persian_digits: false, title: path.clone() };
-    print!("{}", write_transcript(&lines, &layout));
+    let t = Transcript { title: path.clone(), paragraphs: paragraphs(&lines), speakers: names, ..Default::default() };
+    let layout = Layout { timestamps: flag("--timestamps"), speakers: true, marks: true, markdown: flag("--md"), persian_digits: false };
+    print!("{}", t.write(&layout));
     eprintln!("[{audio:.0} s of audio in {took:.1} s with {workers} workers: {:.1}x real time]", audio / took.max(0.01));
     Ok(())
 }
 
+/// `--only-me <reading.wav> <dictation.wav> [normal|strict] [language ...]`: dictates a recording
+/// as if it came from the microphone, keeping only the words in the voice of the reading.
+fn only_me(args: &[String], dirs: &[std::path::PathBuf], models: &[dicte_core::engine::ModelFile]) -> Result<()> {
+    use dicte_core::speaker::{find_models, Gate, Strictness, VoiceModel};
+    let (Some(reading), Some(input)) = (args.first(), args.get(1)) else {
+        bail!("usage: dicte-cli --only-me <reading.wav> <dictation.wav> [normal|strict] [language ...]")
+    };
+    let strictness = if args.iter().any(|a| a == "strict") { Strictness::Strict } else { Strictness::Normal };
+    let languages = args[2..].iter().filter(|a| *a != "strict" && *a != "normal").cloned().collect();
+    let dir = find_models(dirs).ok_or_else(|| anyhow::anyhow!("no speaker models found"))?;
+    let voice = std::sync::Arc::new(VoiceModel::load(&dir)?);
+    let enrolled = voice.enroll(&read_wav(reading)?)?;
+    eprintln!("[voice: {:.0} s of speech, consistency {:.2}]", enrolled.speech_seconds, enrolled.consistency);
+    let model = models.first().ok_or_else(|| anyhow::anyhow!("no model found"))?;
+    let engine = TinyAsrEngine::load(model, dirs, 0)?;
+    let mut session = engine.start(&SessionOptions { languages, ..Default::default() });
+    let gate = Gate::start(voice, enrolled.voiceprint, strictness);
+    let report = |events: Vec<EngineEvent>| {
+        for e in events {
+            if let EngineEvent::Commit { words, .. } = e {
+                let spans: Vec<(f32, f32)> = words.iter().map(|w| (w.start, w.end)).collect();
+                let scores = gate.scores(&spans, std::time::Duration::from_secs(10));
+                let keep = gate.keep(&spans, std::time::Duration::from_secs(10));
+                let line: Vec<String> = words
+                    .iter()
+                    .zip(keep.iter().zip(&scores))
+                    .map(|(w, (k, s))| {
+                        let s = s.map_or("-".into(), |s| format!("{s:.2}"));
+                        if *k { format!("{} [{s}]", w.text) } else { format!("~~{}~~ [{s}]", w.text) }
+                    })
+                    .collect();
+                println!("{}", line.join(" "));
+            }
+        }
+    };
+    let pcm = read_wav(input)?;
+    for chunk in pcm.chunks(SAMPLE_RATE as usize / 20) {
+        gate.push(chunk);
+        report(session.push(chunk));
+    }
+    gate.flush();
+    report(session.finish());
+    Ok(())
+}
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let dirs = paths::model_dirs();
@@ -116,6 +177,9 @@ fn main() -> Result<()> {
     }
     if args.first().map(String::as_str) == Some("--transcribe") {
         return transcribe(&args[1..], &dirs, &models);
+    }
+    if args.first().map(String::as_str) == Some("--only-me") {
+        return only_me(&args[1..], &dirs, &models);
     }
     if args.first().map(String::as_str) == Some("--type") {
         // Types the given text into the focused window after a few seconds: for testing insertion.

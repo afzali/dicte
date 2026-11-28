@@ -11,7 +11,9 @@ name = "dicte"
 path = "src/main.rs"
 
 [dependencies]
-dicte-core = { workspace = true, features = ["audio", "history", "files"] }
+dicte-core = { workspace = true, features = ["audio", "history", "files", "speaker"] }
+dicte-speaker = { workspace = true, features = ["download"] }
+crossbeam-channel.workspace = true
 dicte-engine-tinyasr = { workspace = true, features = ["download"] }
 dicte-platform.workspace = true
 dicte-text.workspace = true
@@ -19,7 +21,9 @@ anyhow.workspace = true
 log.workspace = true
 serde.workspace = true
 toml.workspace = true
-slint = { version = "~1.14", features = ["raw-window-handle-06"] }
+# Slint's default features minus "accessibility": its accesskit layer (0.31) panics when a text box
+# created by an `if` is clicked ("Focused ID … is not in the node list"), closing the app.
+slint = { version = "~1.14", default-features = false, features = ["std", "backend-default", "renderer-femtovg", "renderer-software", "compat-1-2", "raw-window-handle-06"] }
 raw-window-handle = "0.6"
 tray-icon = "0.19"
 rfd = "0.15"

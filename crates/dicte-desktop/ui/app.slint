@@ -1,6 +1,6 @@
 // Dicte's main window: history, personal dictionary, settings, about.
 
-import { ComboBox, LineEdit, ScrollView, Palette, TextEdit } from "std-widgets.slint";
+import { ComboBox, LineEdit, ListView, ScrollView, Palette, TextEdit } from "std-widgets.slint";
 import { Theme, Tr, Icons, Icon, Label, IconButton, Button, Toggle, Segmented, Card, Row, SectionTitle } from "common.slint";
 import { BarWindow } from "bar.slint";
 
@@ -21,6 +21,186 @@ export struct HistoryItem {
 export struct RuleItem {
     from: string,
     to: string,
+}
+
+// A saved transcript in the list on the file page.
+export struct TranscriptItem {
+    id: int,
+    title: string,
+    meta: string,
+}
+
+// A paragraph of the open transcript.
+export struct ParagraphItem {
+    index: int,
+    time: string,
+    // -1 without speaker labels
+    speaker-index: int,
+    speaker: string,
+    // as shown (with the words to check marked, if wanted)
+    text: string,
+    // as written, for editing
+    raw: string,
+    rtl: bool,
+}
+
+// A dimmed window with a dialog in the middle; a click beside the dialog dismisses it.
+component Dialog inherits Rectangle {
+    in property <string> title;
+    in property <length> dialog-width: 620px;
+    in property <length> dialog-height: 420px;
+    callback dismiss();
+    background: #00000099;
+    TouchArea {
+        clicked => { root.dismiss(); }
+    }
+    Rectangle {
+        width: min(root.dialog-width, root.width - 64px);
+        height: min(root.dialog-height, root.height - 64px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: 16px;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #00000088;
+        // clicks inside the dialog stay inside
+        TouchArea { }
+        VerticalLayout {
+            padding: 22px;
+            spacing: 10px;
+            Label {
+                text: root.title;
+                font-size: 17px;
+                font-weight: 700;
+            }
+            @children
+        }
+    }
+}
+
+// Save / Cancel at the end of a dialog, in reading order.
+component DialogButtons inherits HorizontalLayout {
+    in property <string> ok-text;
+    in property <bool> ok-enabled: true;
+    in property <string> cancel-text: Tr.t("Cancel");
+    callback ok();
+    callback cancel();
+    spacing: 8px;
+    alignment: Tr.rtl ? LayoutAlignment.start : LayoutAlignment.end;
+    if Tr.rtl && root.ok-text != "": Button {
+        text: root.ok-text;
+        primary: root.ok-enabled;
+        clicked => { if root.ok-enabled { root.ok(); } }
+    }
+    Button {
+        text: root.cancel-text;
+        clicked => { root.cancel(); }
+    }
+    if !Tr.rtl && root.ok-text != "": Button {
+        text: root.ok-text;
+        primary: root.ok-enabled;
+        clicked => { if root.ok-enabled { root.ok(); } }
+    }
+}
+
+// A small on/off chip for the transcript toolbar.
+component Chip inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> on;
+    callback toggled(bool);
+    height: 30px;
+    width: chip-label.preferred-width + 24px;
+    border-radius: 15px;
+    background: on ? Theme.accent-soft : chip-touch.has-hover ? Theme.card-hover : transparent;
+    border-width: 1px;
+    border-color: on ? Theme.accent : Theme.border;
+    animate background { duration: 120ms; }
+    chip-label := Text {
+        text: root.text;
+        font-family: Theme.font;
+        font-size: 12px;
+        font-weight: 500;
+        color: root.on ? Theme.accent : Theme.muted;
+    }
+    chip-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.on = !root.on;
+            root.toggled(root.on);
+        }
+    }
+}
+
+// Colours that tell speakers apart.
+global SpeakerColors {
+    out property <[color]> list: [#7c6cf6, #3ecf8e, #f5a524, #4aa8ff, #f0566a, #c76cf6, #2ec4c4, #e08a5a];
+    public pure function of(i: int) -> color {
+        return i < 0 ? Theme.muted : list[Math.mod(i, 8)];
+    }
+}
+
+component ParagraphCard inherits Rectangle {
+    in property <ParagraphItem> item;
+    in property <bool> show-time;
+    callback edit();
+    callback speaker-clicked();
+    background: touch.has-hover ? Theme.card-hover : transparent;
+    border-radius: 10px;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.edit(); }
+    }
+    VerticalLayout {
+        padding: 10px;
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 4px;
+        if root.item.speaker != "" || root.show-time: HorizontalLayout {
+            spacing: 10px;
+            alignment: root.item.rtl ? LayoutAlignment.end : LayoutAlignment.start;
+            if root.item.rtl && root.show-time: Text {
+                text: root.item.time;
+                font-family: Theme.font;
+                font-size: 11.5px;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            if root.item.speaker != "": Rectangle {
+                height: 22px;
+                width: name.preferred-width + 16px;
+                border-radius: 11px;
+                background: SpeakerColors.of(root.item.speaker-index).with-alpha(name-touch.has-hover ? 0.32 : 0.18);
+                name := Text {
+                    text: root.item.speaker;
+                    font-family: Theme.font;
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: SpeakerColors.of(root.item.speaker-index);
+                }
+                name-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.speaker-clicked(); }
+                }
+            }
+            if !root.item.rtl && root.show-time: Text {
+                text: root.item.time;
+                font-family: Theme.font;
+                font-size: 11.5px;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: root.item.text;
+            color: Theme.text;
+            font-family: Theme.font;
+            font-size: 15px;
+            wrap: word-wrap;
+            horizontal-alignment: root.item.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+        }
+    }
 }
 
 component NavItem inherits Rectangle {
@@ -249,15 +429,58 @@ export component MainWindow inherits Window {
     in-out property <int> worker-index;
     in-out property <bool> file-timestamps;
     in-out property <bool> file-marks;
+    in-out property <bool> file-speakers;
     in property <bool> file-running;
     in property <float> file-progress;
     in property <string> file-status;
-    in property <string> file-result;
     callback choose-file();
     callback start-file();
     callback cancel-file();
-    callback copy-file-result();
-    callback save-file-result(bool);
+    in property <[TranscriptItem]> transcripts;
+    callback open-transcript(int);
+    callback delete-transcript(int);
+
+    // The open transcript (page 5)
+    in property <string> tr-title;
+    in property <string> tr-meta;
+    in property <[ParagraphItem]> tr-paragraphs;
+    in property <[string]> tr-speakers;
+    in-out property <bool> tr-times;
+    in-out property <bool> tr-names;
+    in-out property <bool> tr-marks;
+    in-out property <int> tr-direction;
+    // "times", "names", "marks" or "direction", and the new value
+    callback tr-option(string, int);
+    callback tr-copy();
+    callback tr-save(bool);
+    callback tr-delete();
+    callback tr-edit(int, string);
+    callback tr-rename(int, string);
+    // paragraph, speaker (-1: a new speaker)
+    callback tr-assign(int, int);
+
+    // The user's voice
+    in property <bool> voice-recorded;
+    in property <string> voice-note;
+    in-out property <int> only-mine-index;
+    in property <string> my-name;
+    callback my-name-edited(string);
+    in property <bool> speaker-models;
+    in property <string> speaker-model-note;
+    callback download-speaker-models();
+    callback record-voice();
+    callback delete-voice();
+    // Recording the voice: 0 ready, 1 recording, 2 working it out, 3 done, 4 failed
+    in-out property <bool> enroll-open;
+    in property <int> enroll-state;
+    in property <float> enroll-progress;
+    in property <float> enroll-level;
+    in property <string> enroll-message;
+    in property <string> enroll-passage;
+    in property <bool> enroll-rtl;
+    callback enroll-start();
+    callback enroll-stop();
+    callback enroll-cancel();
     in-out property <bool> suggestions;
     in property <string> vocabulary-note;
     callback learn-from-files();
@@ -279,6 +502,23 @@ export component MainWindow inherits Window {
     property <string> new-from;
     property <string> new-to;
     property <string> new-keyword;
+
+    // Transcript dialogs: a paragraph being edited, a speaker being renamed, a paragraph whose
+    // speaker is being changed.
+    property <bool> para-open: false;
+    property <ParagraphItem> para-item;
+    property <bool> rename-open: false;
+    property <int> rename-index;
+    property <string> rename-name;
+    property <bool> assign-open: false;
+    property <ParagraphItem> assign-item;
+    property <bool> confirm-delete-transcript: false;
+
+    Timer {
+        interval: 3s;
+        running: root.confirm-delete-transcript;
+        triggered => { root.confirm-delete-transcript = false; }
+    }
 
     // The dictation being corrected in the editor dialog.
     property <bool> editor-open: false;
@@ -367,7 +607,7 @@ export component MainWindow inherits Window {
             NavItem {
                 icon: Icons.audio-file;
                 text: Tr.t("Transcribe a file");
-                selected: root.page == 4;
+                selected: root.page == 4 || root.page == 5;
                 clicked => { root.page = 4; }
             }
             NavItem {
@@ -966,6 +1206,57 @@ export component MainWindow inherits Window {
                 }
 
                 SectionTitle {
+                    text: Tr.t("Your voice");
+                }
+                Card {
+                    VerticalLayout {
+                        Row {
+                            title: Tr.t("Voice recording");
+                            hint: root.voice-note;
+                            if root.voice-recorded: Button {
+                                text: Tr.t("Delete");
+                                danger: true;
+                                clicked => { root.delete-voice(); }
+                            }
+                            Button {
+                                text: root.voice-recorded ? Tr.t("Record again") : Tr.t("Record my voice");
+                                primary: !root.voice-recorded;
+                                clicked => { root.record-voice(); }
+                            }
+                        }
+                        Row {
+                            title: Tr.t("Only my voice");
+                            hint: Tr.t("While you dictate, leave out the words of other people nearby. Normal keeps your words when in doubt; strict is for crowded rooms. Two people talking at once cannot be separated.");
+                            Segmented {
+                                options: [Tr.t("Off"), Tr.t("Normal"), Tr.t("Strict")];
+                                index <=> root.only-mine-index;
+                                picked(i) => { root.changed("only-mine", i); }
+                            }
+                        }
+                        Row {
+                            title: Tr.t("Your name in transcripts");
+                            hint: Tr.t("Used for your words when a recording is transcribed with speakers told apart.");
+                            LineEdit {
+                                width: 180px;
+                                text: root.my-name;
+                                placeholder-text: Tr.t("Me");
+                                horizontal-alignment: Tr.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+                                edited(t) => { root.my-name-edited(t); }
+                            }
+                        }
+                        Row {
+                            title: Tr.t("Speaker recognition model");
+                            hint: root.speaker-model-note;
+                            last: true;
+                            if !root.speaker-models: Button {
+                                text: Tr.t("Download");
+                                clicked => { root.download-speaker-models(); }
+                            }
+                        }
+                    }
+                }
+
+                SectionTitle {
                     text: Tr.t("Text");
                 }
                 Card {
@@ -1145,10 +1436,24 @@ export component MainWindow inherits Window {
                     Row {
                         title: Tr.t("Mark words to check");
                         hint: Tr.t("Point out words the recogniser was unsure of, with a suggestion where there is one.");
-                        last: true;
                         Toggle {
                             on <=> root.file-marks;
                             toggled(v) => { root.changed("file-marks", v ? 1 : 0); }
+                        }
+                    }
+                    Row {
+                        title: Tr.t("Tell speakers apart");
+                        hint: root.speaker-models
+                            ? Tr.t("Label who is speaking: Speaker 1, Speaker 2… You can name them afterwards. With your voice recorded, your words are labelled with your name.")
+                            : Tr.t("Label who is speaking. Needs the speaker recognition model (about 9 MB), downloaded once.");
+                        last: true;
+                        if !root.speaker-models: Button {
+                            text: Tr.t("Download");
+                            clicked => { root.download-speaker-models(); }
+                        }
+                        Toggle {
+                            on <=> root.file-speakers;
+                            toggled(v) => { root.changed("file-speakers", v ? 1 : 0); }
                         }
                     }
                 }
@@ -1196,36 +1501,220 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-            if root.file-result != "": Card {
+            SectionTitle {
+                text: Tr.t("Transcripts");
+            }
+            if root.transcripts.length == 0: Label {
+                text: Tr.t("Finished transcripts are kept here, on this computer, until you delete them.");
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+            if root.transcripts.length > 0: Card {
                 VerticalLayout {
-                    padding: 12px;
-                    spacing: 10px;
-                    TextEdit {
-                        text: root.file-result;
-                        read-only: true;
-                        wrap: word-wrap;
-                        font-size: 14px;
-                        height: 380px;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: Tr.rtl ? LayoutAlignment.end : LayoutAlignment.start;
-                        Button {
-                            text: Tr.t("Copy");
-                            clicked => { root.copy-file-result(); }
+                    for t[i] in root.transcripts: Rectangle {
+                        height: 60px;
+                        background: row-touch.has-hover ? Theme.card-hover : transparent;
+                        border-radius: 14px;
+                        row-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-transcript(t.id); }
                         }
-                        Button {
-                            text: Tr.t("Save as Markdown");
-                            clicked => { root.save-file-result(true); }
+                        Icon {
+                            x: Tr.rtl ? parent.width - self.width - 18px : 18px;
+                            y: (parent.height - self.height) / 2;
+                            d: Icons.audio-file;
+                            size: 20px;
+                            tint: Theme.accent;
                         }
-                        Button {
-                            text: Tr.t("Save as text");
-                            clicked => { root.save-file-result(false); }
+                        VerticalLayout {
+                            x: Tr.rtl ? 56px : 50px;
+                            width: parent.width - 106px;
+                            alignment: center;
+                            spacing: 2px;
+                            Label {
+                                text: t.title;
+                                font-weight: 500;
+                                overflow: elide;
+                            }
+                            Label {
+                                text: t.meta;
+                                font-size: 11.5px;
+                                color: Theme.muted;
+                                overflow: elide;
+                            }
+                        }
+                        IconButton {
+                            x: Tr.rtl ? 12px : parent.width - self.width - 12px;
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.trash;
+                            hover-tint: Theme.danger;
+                            clicked => { root.delete-transcript(t.id); }
+                        }
+                        if i < root.transcripts.length - 1: Rectangle {
+                            x: 18px;
+                            y: parent.height - 1px;
+                            width: parent.width - 36px;
+                            height: 1px;
+                            background: Theme.border;
                         }
                     }
                 }
             }
           }
+        }
+
+        // ------------------------------------------------------------ An open transcript
+        if root.page == 5: VerticalLayout {
+            padding: 24px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 10px;
+                if !Tr.rtl: Button {
+                    text: "‹  " + Tr.t("Transcripts");
+                    clicked => { root.page = 4; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Label {
+                        text: root.tr-title;
+                        font-size: 18px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Label {
+                        text: root.tr-meta;
+                        font-size: 12px;
+                        color: Theme.muted;
+                        overflow: elide;
+                    }
+                }
+                if Tr.rtl: Button {
+                    text: Tr.t("Transcripts") + "  ›";
+                    clicked => { root.page = 4; }
+                }
+            }
+            // what to show, which way the text runs, and what to do with it
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                height: 34px;
+                Chip {
+                    y: 2px;
+                    text: Tr.t("Times");
+                    on <=> root.tr-times;
+                    toggled(v) => { root.tr-option("times", v ? 1 : 0); }
+                }
+                if root.tr-speakers.length > 0: Chip {
+                    y: 2px;
+                    text: Tr.t("Speakers");
+                    on <=> root.tr-names;
+                    toggled(v) => { root.tr-option("names", v ? 1 : 0); }
+                }
+                Chip {
+                    y: 2px;
+                    text: Tr.t("Words to check");
+                    on <=> root.tr-marks;
+                    toggled(v) => { root.tr-option("marks", v ? 1 : 0); }
+                }
+                Segmented {
+                    options: [Tr.t("Auto"), Tr.t("Right to left"), Tr.t("Left to right")];
+                    index <=> root.tr-direction;
+                    picked(i) => { root.tr-option("direction", i); }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                IconButton {
+                    y: 2px;
+                    icon: Icons.copy;
+                    clicked => { root.tr-copy(); }
+                }
+                Button {
+                    text: Tr.t("Markdown");
+                    clicked => { root.tr-save(true); }
+                }
+                Button {
+                    text: Tr.t("Text");
+                    clicked => { root.tr-save(false); }
+                }
+                Button {
+                    text: root.confirm-delete-transcript ? Tr.t("Sure?") : Tr.t("Delete");
+                    danger: true;
+                    clicked => {
+                        if root.confirm-delete-transcript {
+                            root.confirm-delete-transcript = false;
+                            root.tr-delete();
+                        } else {
+                            root.confirm-delete-transcript = true;
+                        }
+                    }
+                }
+            }
+            // the speakers: click one to name them
+            if root.tr-speakers.length > 0: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                height: 26px;
+                Label {
+                    text: Tr.t("Speakers:");
+                    font-size: 12px;
+                    color: Theme.muted;
+                }
+                for name[i] in root.tr-speakers: Rectangle {
+                    height: 24px;
+                    width: speaker-label.preferred-width + 34px;
+                    border-radius: 12px;
+                    background: SpeakerColors.of(i).with-alpha(speaker-touch.has-hover ? 0.32 : 0.18);
+                    speaker-label := Text {
+                        x: 10px;
+                        text: name;
+                        font-family: Theme.font;
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: SpeakerColors.of(i);
+                    }
+                    Icon {
+                        x: parent.width - self.width - 8px;
+                        y: (parent.height - self.height) / 2;
+                        d: Icons.edit;
+                        size: 12px;
+                        tint: SpeakerColors.of(i);
+                    }
+                    speaker-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.rename-index = i;
+                            root.rename-name = name;
+                            root.rename-open = true;
+                        }
+                    }
+                }
+            }
+            Card {
+                vertical-stretch: 1;
+                ListView {
+                    for p in root.tr-paragraphs: ParagraphCard {
+                        item: p;
+                        show-time: root.tr-times;
+                        edit => {
+                            root.para-item = p;
+                            root.para-open = true;
+                        }
+                        speaker-clicked => {
+                            root.assign-item = p;
+                            root.assign-open = true;
+                        }
+                    }
+                }
+            }
+            Label {
+                text: Tr.t("Click a paragraph to correct it, or a speaker's name to change who said it.");
+                font-size: 11.5px;
+                color: Theme.muted;
+            }
         }
         // ------------------------------------------------------------------ About
         if root.page == 3: ScrollView {
@@ -1252,7 +1741,7 @@ export component MainWindow inherits Window {
                             wrap: word-wrap;
                         }
                         Label {
-                            text: Tr.t("Free software under the GNU General Public License v3. Speech recognition by TinyASR; voice detection by Silero VAD; typeface Vazirmatn.");
+                            text: Tr.t("Free software under the GNU General Public License v3. Speech recognition by TinyASR; voice detection by Silero VAD; speaker recognition by polyvoice (WeSpeaker, pyannote); typeface Vazirmatn.");
                             color: Theme.muted;
                             wrap: word-wrap;
                         }
@@ -1341,7 +1830,7 @@ export component MainWindow inherits Window {
                     font-size: 15px;
                     horizontal-alignment: root.editor-item.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
                     init => { self.focus(); }
-                }
+                        }
                 Label {
                     text: root.editor-item.meta;
                     font-size: 11.5px;
@@ -1373,6 +1862,203 @@ export component MainWindow inherits Window {
                     }
                 }
             }
+        }
+    }
+
+    // ---- transcript dialogs
+    if root.para-open: Dialog {
+        width: root.width;
+        height: root.height;
+        title: Tr.t("Edit paragraph");
+        dialog-width: 720px;
+        dialog-height: 440px;
+        dismiss => { root.para-open = false; }
+        Label {
+            text: root.para-item.speaker != "" ? root.para-item.speaker + "  ·  " + root.para-item.time : root.para-item.time;
+            font-size: 12px;
+            color: Theme.muted;
+        }
+        para-editor := TextEdit {
+            text: root.para-item.raw;
+            vertical-stretch: 1;
+            wrap: word-wrap;
+            font-size: 15px;
+            horizontal-alignment: root.para-item.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            init => { self.focus(); }
+        }
+        DialogButtons {
+            ok-text: Tr.t("Save");
+            ok => {
+                root.tr-edit(root.para-item.index, para-editor.text);
+                root.para-open = false;
+            }
+            cancel => { root.para-open = false; }
+        }
+    }
+    if root.rename-open: Dialog {
+        width: root.width;
+        height: root.height;
+        title: Tr.t("Name this speaker");
+        dialog-width: 440px;
+        dialog-height: 210px;
+        dismiss => { root.rename-open = false; }
+        Label {
+            text: Tr.t("Every paragraph of this speaker gets the new name.");
+            font-size: 12.5px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+        rename-field := LineEdit {
+            text: root.rename-name;
+            init => { self.focus(); self.select-all(); }
+            horizontal-alignment: Tr.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            accepted(t) => {
+                root.tr-rename(root.rename-index, t);
+                root.rename-open = false;
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+        DialogButtons {
+            ok-text: Tr.t("Save");
+            ok => {
+                root.tr-rename(root.rename-index, rename-field.text);
+                root.rename-open = false;
+            }
+            cancel => { root.rename-open = false; }
+        }
+    }
+    if root.assign-open: Dialog {
+        width: root.width;
+        height: root.height;
+        title: Tr.t("Who said this?");
+        dialog-width: 460px;
+        dialog-height: 150px + 44px * root.tr-speakers.length;
+        dismiss => { root.assign-open = false; }
+        Label {
+            text: root.assign-item.text;
+            font-size: 12.5px;
+            color: Theme.muted;
+            overflow: elide;
+            horizontal-alignment: root.assign-item.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+        }
+        for name[i] in root.tr-speakers: Rectangle {
+            height: 38px;
+            border-radius: 9px;
+            background: i == root.assign-item.speaker-index ? SpeakerColors.of(i).with-alpha(0.25) : who-touch.has-hover ? Theme.card-hover : transparent;
+            border-width: 1px;
+            border-color: Theme.border;
+            Rectangle {
+                x: Tr.rtl ? parent.width - 22px : 12px;
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: SpeakerColors.of(i);
+            }
+            Label {
+                x: Tr.rtl ? 12px : 32px;
+                width: parent.width - 44px;
+                text: name;
+                font-weight: 500;
+            }
+            who-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.tr-assign(root.assign-item.index, i);
+                    root.assign-open = false;
+                }
+            }
+        }
+        DialogButtons {
+            ok-text: Tr.t("New speaker");
+            ok => {
+                root.tr-assign(root.assign-item.index, -1);
+                root.assign-open = false;
+            }
+            cancel => { root.assign-open = false; }
+        }
+    }
+
+    // ---- recording the user's voice
+    if root.enroll-open: Dialog {
+        width: root.width;
+        height: root.height;
+        title: Tr.t("Record your voice");
+        dialog-width: 640px;
+        dialog-height: 470px;
+        dismiss => { if root.enroll-state != 1 && root.enroll-state != 2 { root.enroll-cancel(); } }
+        Label {
+            text: Tr.t("Read the text below aloud, in your usual voice, somewhere quiet. About 20 seconds is enough. Only a voice signature is kept, on this computer; the recording itself is not saved.");
+            font-size: 12.5px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: 12px;
+            background: Theme.field;
+            border-width: 1px;
+            border-color: root.enroll-state == 1 ? Theme.accent : Theme.border;
+            Text {
+                x: 16px;
+                y: 14px;
+                width: parent.width - 32px;
+                height: parent.height - 28px;
+                text: root.enroll-passage;
+                font-family: Theme.font;
+                font-size: 16px;
+                color: Theme.text;
+                wrap: word-wrap;
+                vertical-alignment: top;
+                horizontal-alignment: root.enroll-rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            }
+        }
+        // loudness and time
+        HorizontalLayout {
+            spacing: 12px;
+            height: 22px;
+            Rectangle {
+                width: 90px;
+                height: 8px;
+                y: 7px;
+                border-radius: 4px;
+                background: Theme.border;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.enroll-level, 0, 1);
+                    border-radius: 4px;
+                    background: Theme.ok;
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 8px;
+                y: 7px;
+                border-radius: 4px;
+                background: Theme.border;
+                Rectangle {
+                    x: Tr.rtl ? parent.width - self.width : 0;
+                    width: parent.width * clamp(root.enroll-progress, 0, 1);
+                    border-radius: 4px;
+                    background: Theme.accent;
+                    animate width { duration: 200ms; }
+                }
+            }
+        }
+        Label {
+            text: root.enroll-message;
+            font-size: 12.5px;
+            color: root.enroll-state == 4 ? Theme.danger : root.enroll-state == 3 ? Theme.ok : Theme.muted;
+            wrap: word-wrap;
+        }
+        DialogButtons {
+            ok-text: root.enroll-state == 1 ? Tr.t("Done") : root.enroll-state == 3 ? "" : root.enroll-state == 2 ? "" : Tr.t("Start recording");
+            ok => {
+                if root.enroll-state == 1 { root.enroll-stop(); } else { root.enroll-start(); }
+            }
+            cancel-text: root.enroll-state == 3 ? Tr.t("Close") : Tr.t("Cancel");
+            cancel => { root.enroll-cancel(); }
         }
     }
 }

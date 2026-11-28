@@ -6,7 +6,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod i18n;
+mod transcripts;
 mod tray;
+mod voice;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -69,8 +71,12 @@ enum UiEvent {
     DownloadDone { id: String },
     DownloadFailed { message: String },
     FileProgress { done: f64, total: Option<f64> },
-    FileDone { segments: Vec<dicte_core::engine::Segment>, took: f64 },
+    /// The file job moved on to another step (a text to translate).
+    FileStage(String),
+    FileDone(Box<transcripts::FileResult>),
     FileFailed { message: String },
+    SpeakerDownload(voice::DownloadEvent),
+    Enroll(voice::EnrollEvent),
     Tray(tray::TrayAction),
 }
 
@@ -98,7 +104,15 @@ struct UiState {
     file_path: Option<std::path::PathBuf>,
     file_cancel: Option<Arc<AtomicBool>>,
     file_started: Option<std::time::Instant>,
-    file_segments: Vec<dicte_core::engine::Segment>,
+    /// The open transcript and its id in the history (None: not stored).
+    transcript: Option<(Option<i64>, dicte_core::transcript::Transcript)>,
+    /// Show speaker names in the open transcript.
+    transcript_names: bool,
+    /// The voice-embedding model, loaded on first need.
+    voice_model: Option<Arc<dicte_core::speaker::VoiceModel>>,
+    /// The voice recording in progress: set to stop it, and whether it was cancelled.
+    enroll: Option<(Arc<AtomicBool>, Arc<AtomicBool>)>,
+    speaker_downloading: bool,
     /// The worker counts offered.
     worker_choices: Vec<usize>,
     search: String,
@@ -515,22 +529,32 @@ impl App {
                 };
                 self.main.set_file_status(i18n.digits(&status).into());
             }
-            UiEvent::FileDone { segments, took } => {
-                let audio = segments.last().map_or(0.0, |s| s.end as f64);
+            UiEvent::FileStage(text) => {
+                self.main.set_file_status(self.tr(&text).into());
+            }
+            UiEvent::FileDone(result) => {
                 {
                     let mut st = self.state.borrow_mut();
-                    st.file_segments = segments;
                     st.file_cancel = None;
                     st.file_started = None;
                 }
                 self.main.set_file_running(false);
                 self.main.set_file_progress(1.0);
                 let i18n = self.i18n.borrow();
-                let status = i18n.t("Done: {audio} of audio in {took}.").replace("{audio}", &clock(audio)).replace("{took}", &clock(took));
-                self.main.set_file_status(i18n.digits(&status).into());
+                let status = i18n
+                    .t("Done: {audio} of audio in {took}.")
+                    .replace("{audio}", &clock(result.duration as f64))
+                    .replace("{took}", &clock(result.took));
+                let mut status = i18n.digits(&status);
+                if let Some(note) = &result.note {
+                    status = format!("{status} {}", i18n.t(note));
+                }
+                self.main.set_file_status(status.into());
                 drop(i18n);
-                self.render_file_result();
+                self.finish_file(*result);
             }
+            UiEvent::SpeakerDownload(e) => self.on_speaker_download(e),
+            UiEvent::Enroll(e) => self.on_enroll(e),
             UiEvent::FileFailed { message } => {
                 {
                     let mut st = self.state.borrow_mut();
@@ -1094,6 +1118,7 @@ impl App {
         st.worker_choices = choices;
         m.set_file_timestamps(config.files.timestamps);
         m.set_file_marks(config.files.mark_uncertain);
+        m.set_file_speakers(config.files.speakers);
         drop(st);
         drop(i18n);
         self.bar.set_lang(self.bar_language_label().into());
@@ -1153,6 +1178,9 @@ impl App {
         self.refresh_settings();
         self.refresh_status();
         self.refresh_history();
+        self.refresh_transcripts();
+        self.refresh_voice();
+        self.render_transcript();
     }
 
     fn setting_changed(self: &Rc<Self>, key: &str, value: i32) {
@@ -1257,11 +1285,22 @@ impl App {
             }
             "file-timestamps" => {
                 self.update_config(|c| c.files.timestamps = on);
-                self.render_file_result();
+                self.render_transcript();
             }
             "file-marks" => {
                 self.update_config(|c| c.files.mark_uncertain = on);
-                self.render_file_result();
+                self.render_transcript();
+            }
+            "file-speakers" => {
+                self.update_config(|c| c.files.speakers = on);
+            }
+            "only-mine" => {
+                self.update_config(|c| c.voice.only_mine = index.min(2) as u8);
+                if index > 0 && voice::load_voiceprint().is_none() && self.speaker_models().is_some() {
+                    self.record_voice();
+                }
+                self.apply_voice_filter();
+                self.refresh_voice();
             }
             "suggestions" => {
                 self.update_config(|c| c.writing.suggestions = on);
@@ -1384,11 +1423,12 @@ impl App {
             let mut st = self.state.borrow_mut();
             st.file_cancel = Some(cancel.clone());
             st.file_started = Some(std::time::Instant::now());
-            st.file_segments.clear();
         }
+        // Speakers: the models, and the user's voice to find them among the speakers.
+        let speakers = if config.files.speakers { dicte_core::speaker::find_models(&dirs) } else { None };
+        let me = speakers.as_ref().and_then(|_| self.voice_model().zip(voice::load_voiceprint()));
         self.main.set_file_running(true);
         self.main.set_file_progress(0.0);
-        self.main.set_file_result("".into());
         self.main.set_file_status(self.tr("Loading the speech model…").into());
         std::thread::Builder::new()
             .name("dicte-file".into())
@@ -1401,10 +1441,37 @@ impl App {
                         post(UiEvent::FileProgress { done, total })
                     })
                 });
-                match result {
-                    Ok(segments) => post(UiEvent::FileDone { segments, took: started.elapsed().as_secs_f64() }),
-                    Err(e) => post(UiEvent::FileFailed { message: format!("{e:#}") }),
+                let segments = match result {
+                    Ok(s) => s,
+                    Err(e) => return post(UiEvent::FileFailed { message: format!("{e:#}") }),
+                };
+                let mut note = None;
+                let found = speakers.and_then(|dir| {
+                    post(UiEvent::FileStage("Telling the speakers apart…".into()));
+                    let found = dicte_core::files::decode_all(&path, &cancel).and_then(|pcm| {
+                        dicte_core::speaker::diarize(&dir, &pcm, me.as_ref().map(|(m, v)| (m.as_ref(), v)))
+                    });
+                    match found {
+                        Ok(s) => Some(s),
+                        Err(e) => {
+                            log::error!("speakers: {e:#}");
+                            note = Some("The speakers could not be told apart.".to_string());
+                            None
+                        }
+                    }
+                });
+                if cancel.load(Ordering::Relaxed) {
+                    return post(UiEvent::FileFailed { message: "cancelled".into() });
                 }
+                let duration = dicte_core::files::duration(&path).map(|d| d as f32).unwrap_or_else(|| segments.last().map_or(0.0, |s| s.end));
+                post(UiEvent::FileDone(Box::new(transcripts::FileResult {
+                    path,
+                    segments,
+                    speakers: found,
+                    duration,
+                    took: started.elapsed().as_secs_f64(),
+                    note,
+                })));
             })
             .ok();
     }
@@ -1412,64 +1479,6 @@ impl App {
     fn cancel_file(&self) {
         if let Some(cancel) = &self.state.borrow().file_cancel {
             cancel.store(true, Ordering::Relaxed);
-        }
-    }
-
-    /// The transcript lines: the writing rules, dictionary and keyword casing applied, and the
-    /// words to check with a suggestion from the user's vocabulary.
-    fn file_lines(&self) -> Vec<dicte_core::files::Line> {
-        let config = self.shared.config();
-        let keywords = config.all_keywords();
-        let lexicon = self.lexicon.borrow();
-        let marks: &[char] = &['.', ',', '،', '?', '؟', '!', ':', ';', '؛', '"', '«', '»'];
-        self.state
-            .borrow()
-            .file_segments
-            .iter()
-            .map(|s| {
-                let text = text::keyword_casing(&text::process(&s.text, &config.writing, &config.replacements), &config.recognition.keywords);
-                let check = if config.files.mark_uncertain {
-                    s.words
-                        .iter()
-                        .filter(|w| w.is_uncertain())
-                        .map(|w| text::process(&w.text, &config.writing, &[]).trim_matches(marks).to_string())
-                        .filter(|w| !w.is_empty() && !keywords.iter().any(|k| k.eq_ignore_ascii_case(w)))
-                        .map(|w| {
-                            let suggestion = lexicon.suggest(&w).filter(|_| config.writing.suggestions);
-                            (w, suggestion)
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                dicte_core::files::Line { start: s.start, end: s.end, text, check }
-            })
-            .collect()
-    }
-
-    fn file_layout(&self, markdown: bool) -> dicte_core::files::Layout {
-        let config = self.shared.config();
-        let title = self.state.borrow().file_path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        dicte_core::files::Layout { timestamps: config.files.timestamps, markdown, persian_digits: config.writing.persian_digits, title }
-    }
-
-    fn render_file_result(&self) {
-        if self.state.borrow().file_segments.is_empty() {
-            return;
-        }
-        let text = dicte_core::files::write_transcript(&self.file_lines(), &self.file_layout(false));
-        self.main.set_file_result(text.into());
-    }
-
-    fn save_file_result(&self, markdown: bool) {
-        let stem = self.state.borrow().file_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "transcript".into());
-        let ext = if markdown { "md" } else { "txt" };
-        let Some(path) = rfd::FileDialog::new().set_file_name(format!("{stem}.{ext}")).add_filter(ext, &[ext]).save_file() else {
-            return;
-        };
-        let text = dicte_core::files::write_transcript(&self.file_lines(), &self.file_layout(markdown));
-        if let Err(e) = std::fs::write(&path, text) {
-            self.main.set_file_status(format!("{e:#}").into());
         }
     }
 
@@ -1599,10 +1608,24 @@ impl App {
         m.on_choose_file(with_app!(|app| { app.choose_file() }));
         m.on_start_file(with_app!(|app| { app.start_file() }));
         m.on_cancel_file(with_app!(|app| { app.cancel_file() }));
-        m.on_copy_file_result(with_app!(|app| {
-            let _ = dicte_platform::copy_to_clipboard(&app.main.get_file_result());
+        m.on_open_transcript(with_app!(|app, id| { app.open_transcript(id as i64) }));
+        m.on_delete_transcript(with_app!(|app, id| { app.delete_transcript(id as i64) }));
+        m.on_tr_option(with_app!(|app, key, value| { app.transcript_option(&key, value) }));
+        m.on_tr_copy(with_app!(|app| { app.copy_transcript() }));
+        m.on_tr_save(with_app!(|app, markdown| { app.save_transcript(markdown) }));
+        m.on_tr_delete(with_app!(|app| { app.delete_open_transcript() }));
+        m.on_tr_edit(with_app!(|app, index, text| { app.edit_paragraph(index as usize, text.to_string()) }));
+        m.on_tr_rename(with_app!(|app, index, name| { app.rename_speaker(index as usize, name.to_string()) }));
+        m.on_tr_assign(with_app!(|app, paragraph, speaker| { app.assign_speaker(paragraph as usize, speaker) }));
+        m.on_record_voice(with_app!(|app| { app.record_voice() }));
+        m.on_delete_voice(with_app!(|app| { app.delete_voice() }));
+        m.on_my_name_edited(with_app!(|app, name| {
+            app.update_config(|c| c.voice.name = name.trim().to_string());
         }));
-        m.on_save_file_result(with_app!(|app, markdown| { app.save_file_result(markdown) }));
+        m.on_download_speaker_models(with_app!(|app| { app.download_speaker_models() }));
+        m.on_enroll_start(with_app!(|app| { app.enroll_start() }));
+        m.on_enroll_stop(with_app!(|app| { app.enroll_stop() }));
+        m.on_enroll_cancel(with_app!(|app| { app.enroll_cancel() }));
         m.on_export_settings(with_app!(|app| { app.export_settings() }));
         m.on_import_settings(with_app!(|app| { app.import_settings() }));
         m.on_open_data_dir(|| {
@@ -1750,7 +1773,11 @@ fn main() -> anyhow::Result<()> {
             file_path: None,
             file_cancel: None,
             file_started: None,
-            file_segments: Vec::new(),
+            transcript: None,
+            transcript_names: true,
+            voice_model: None,
+            enroll: None,
+            speaker_downloading: false,
             worker_choices: Vec::new(),
             search: String::new(),
             bar_handle: None,
@@ -1772,6 +1799,9 @@ fn main() -> anyhow::Result<()> {
     app.apply_language();
     app.refresh_rules();
     app.apply_session_options(&config);
+    app.refresh_transcripts();
+    app.refresh_voice();
+    app.apply_voice_filter();
 
     match tray::Tray::new(&app.main, &app.tr("Open Dicte"), &app.tr("Quit"), |action| post(UiEvent::Tray(action))) {
         Ok(tray) => *app.tray.borrow_mut() = Some(tray),

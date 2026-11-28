@@ -202,152 +202,60 @@ pub fn transcribe_file(
     Ok(results.into_iter().flat_map(|(_, s)| s).collect())
 }
 
-// ------------------------------------------------------------------ writing the result
-
-/// How a transcript is written out.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Layout {
-    /// Each paragraph starts with its time («12:34»).
-    pub timestamps: bool,
-    /// Markdown (title, bold times) rather than plain text.
-    pub markdown: bool,
-    /// Persian digits in the time labels.
-    pub persian_digits: bool,
-    /// Title for Markdown output (usually the file name).
-    pub title: String,
+/// Decodes a whole file to 16 kHz mono (for finding the speakers, which needs all of it).
+pub fn decode_all(path: &Path, cancel: &AtomicBool) -> Result<Vec<f32>> {
+    let mut all = Vec::new();
+    decode_pieces(path, cancel, |_, pcm| all.extend(pcm))?;
+    Ok(all)
 }
 
-/// A sentence ready to be written: its processed text, start time, and the words to point out
-/// with their suggestion (if any).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Line {
-    pub start: f32,
-    pub end: f32,
-    pub text: String,
-    pub check: Vec<(String, Option<String>)>,
-}
-
-/// Paragraphs break at a pause longer than this (s), or once they are this long (s).
-const PARAGRAPH_PAUSE: f32 = 2.0;
-const PARAGRAPH_LENGTH: f32 = 40.0;
-
-/// "12:34" or "1:02:03".
-pub fn time_label(seconds: f32, persian_digits: bool) -> String {
-    let s = seconds.max(0.0) as u64;
-    let (h, m, sec) = (s / 3600, s / 60 % 60, s % 60);
-    let label = if h > 0 { format!("{h}:{m:02}:{sec:02}") } else { format!("{m:02}:{sec:02}") };
-    if persian_digits {
-        label.chars().map(|c| c.to_digit(10).map_or(c, |d| char::from_u32('۰' as u32 + d).unwrap_or(c))).collect()
-    } else {
-        label
-    }
-}
-
-/// Marks the words to check in a sentence: «خوم» → «خوم (خون؟)», or «خوم (؟)» without a suggestion.
-fn mark(line: &Line, markdown: bool) -> String {
-    let mut text = line.text.clone();
-    let mut from = 0usize;
-    for (word, suggestion) in &line.check {
-        // the next whole-word occurrence (the words come in sentence order)
-        let is_letter = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '\u{200c}');
-        let found = text[from..].match_indices(word.as_str()).map(|(p, _)| p + from).find(|&p| {
-            !is_letter(text[..p].chars().next_back()) && !is_letter(text[p + word.len()..].chars().next())
-        });
-        let Some(pos) = found else { continue };
-        let end = pos + word.len();
-        let persian = word.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
-        let q = if persian { "؟" } else { "?" };
-        let note = match suggestion {
-            Some(s) => format!("{s}{q}"),
-            None => q.to_string(),
-        };
-        let note = if markdown { format!(" *({note})*") } else { format!(" ({note})") };
-        text.insert_str(end, &note);
-        from = end + note.len();
-    }
-    text
-}
-
-/// Writes a transcript: paragraphs at pauses, optional time labels and Markdown.
-pub fn write_transcript(lines: &[Line], layout: &Layout) -> String {
-    let mut paragraphs: Vec<Vec<&Line>> = Vec::new();
-    for line in lines {
-        let new_paragraph = match paragraphs.last() {
-            None => true,
-            Some(p) => {
-                let (first, last) = (p[0], p[p.len() - 1]);
-                line.start - last.end > PARAGRAPH_PAUSE || line.start - first.start >= PARAGRAPH_LENGTH
-            }
-        };
-        if new_paragraph {
-            paragraphs.push(Vec::new());
+/// Gives each sentence its speaker (`speaker_at(seconds)`), splitting a sentence where the
+/// speaker changes between its words. A split sentence's text is rebuilt from its words.
+pub fn split_by_speaker(segments: Vec<Segment>, speaker_at: impl Fn(f32) -> Option<u32>) -> Vec<(Segment, Option<u32>)> {
+    let mut out = Vec::new();
+    for s in segments {
+        if s.words.is_empty() {
+            let who = speaker_at((s.start + s.end) / 2.0);
+            out.push((s, who));
+            continue;
         }
-        paragraphs.last_mut().unwrap().push(line);
-    }
-    let mut out = String::new();
-    if layout.markdown && !layout.title.is_empty() {
-        out.push_str(&format!("# {}\n\n", layout.title));
-    }
-    for p in &paragraphs {
-        let body = p.iter().map(|l| mark(l, layout.markdown)).collect::<Vec<_>>().join(" ");
-        if layout.timestamps {
-            let t = time_label(p[0].start, layout.persian_digits);
-            if layout.markdown {
-                out.push_str(&format!("**{t}**  {body}\n\n"));
-            } else {
-                out.push_str(&format!("[{t}] {body}\n\n"));
+        let who: Vec<Option<u32>> = s.words.iter().map(|w| speaker_at((w.start + w.end) / 2.0)).collect();
+        if who.iter().all(|w| *w == who[0]) {
+            out.push((s, who[0]));
+            continue;
+        }
+        let mut i = 0;
+        while i < s.words.len() {
+            let mut j = i;
+            while j < s.words.len() && who[j] == who[i] {
+                j += 1;
             }
-        } else {
-            out.push_str(&body);
-            out.push_str("\n\n");
+            let words = s.words[i..j].to_vec();
+            let text = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+            out.push((Segment { start: words[0].start, end: words[words.len() - 1].end, text, words }, who[i]));
+            i = j;
         }
     }
-    out.trim_end().to_string() + "\n"
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn line(start: f32, end: f32, text: &str) -> Line {
-        Line { start, end, text: text.into(), check: Vec::new() }
-    }
-
     #[test]
-    fn time_labels() {
-        assert_eq!(time_label(754.0, false), "12:34");
-        assert_eq!(time_label(3723.0, false), "1:02:03");
-        assert_eq!(time_label(754.0, true), "۱۲:۳۴");
-    }
-
-    #[test]
-    fn paragraphs_break_at_long_pauses() {
-        let lines = [line(0.0, 2.0, "One."), line(2.5, 4.0, "Two."), line(9.0, 10.0, "Three.")];
-        let plain = Layout { timestamps: false, markdown: false, persian_digits: false, title: String::new() };
-        assert_eq!(write_transcript(&lines, &plain), "One. Two.\n\nThree.\n");
-        let timed = Layout { timestamps: true, ..plain.clone() };
-        assert_eq!(write_transcript(&lines, &timed), "[00:00] One. Two.\n\n[00:09] Three.\n");
-        let md = Layout { timestamps: true, markdown: true, title: "meeting.mp3".into(), ..plain };
-        assert_eq!(write_transcript(&lines, &md), "# meeting.mp3\n\n**00:00**  One. Two.\n\n**00:09**  Three.\n");
-    }
-
-    #[test]
-    fn words_to_check_are_marked() {
-        let mut l = line(0.0, 1.0, "فشار خوم بالاست و دکتر آمد.");
-        l.check = vec![("خوم".into(), Some("خون".into())), ("دکتر".into(), None)];
-        let plain = Layout { timestamps: false, markdown: false, persian_digits: false, title: String::new() };
-        assert_eq!(write_transcript(&[l.clone()], &plain), "فشار خوم (خون؟) بالاست و دکتر (؟) آمد.\n");
-        let md = Layout { markdown: true, ..plain };
-        assert_eq!(write_transcript(&[l], &md), "فشار خوم *(خون؟)* بالاست و دکتر *(؟)* آمد.\n");
-    }
-
-    #[test]
-    fn marks_the_whole_word_in_order() {
-        let mut l = line(0.0, 1.0, "there is the cat and the dog");
-        l.check = vec![("the".into(), None)];
-        let plain = Layout { timestamps: false, markdown: false, persian_digits: false, title: String::new() };
-        // not inside "there"
-        assert_eq!(write_transcript(&[l], &plain), "there is the (?) cat and the dog\n");
+    fn splits_sentences_where_the_speaker_changes() {
+        use crate::engine::RecognizedWord;
+        let w = |t: &str, a: f32| RecognizedWord { text: t.into(), confidence: 1.0, start: a, end: a + 0.4 };
+        let s = Segment { start: 0.0, end: 2.4, text: "Are you there? Yes I am.".into(), words: vec![w("Are", 0.0), w("you", 0.5), w("there?", 1.0), w("Yes", 1.5), w("I", 1.8), w("am.", 2.0)] };
+        let out = split_by_speaker(vec![s.clone()], |t| Some(if t < 1.45 { 0 } else { 1 }));
+        assert_eq!(out.len(), 2);
+        assert_eq!((out[0].0.text.as_str(), out[0].1), ("Are you there?", Some(0)));
+        assert_eq!((out[1].0.text.as_str(), out[1].1), ("Yes I am.", Some(1)));
+        assert_eq!(out[1].0.start, 1.5);
+        // one speaker throughout: the sentence stays as it was
+        let same = split_by_speaker(vec![s.clone()], |_| Some(2));
+        assert_eq!(same, vec![(s, Some(2))]);
     }
 
     #[test]

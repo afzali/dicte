@@ -17,6 +17,7 @@ pub struct Config {
     pub writing: WritingConfig,
     pub learning: LearningConfig,
     pub files: FilesConfig,
+    pub voice: VoiceConfig,
     /// Personal dictionary: spoken form -> written form.
     pub replacements: Vec<Replacement>,
 }
@@ -157,12 +158,25 @@ pub struct FilesConfig {
     pub timestamps: bool,
     /// Point out words the recogniser was unsure of (with a suggestion where there is one).
     pub mark_uncertain: bool,
+    /// Tell the speakers apart: "Speaker 1", "Speaker 2"... (and the user, by their voice).
+    pub speakers: bool,
 }
 
 impl Default for FilesConfig {
     fn default() -> Self {
-        Self { workers: 0, timestamps: true, mark_uncertain: false }
+        Self { workers: 0, timestamps: true, mark_uncertain: false, speakers: true }
     }
+}
+
+/// The user's voice: telling it from other people's.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceConfig {
+    /// While dictating, keep only the words spoken in the user's voice: 0 off, 1 normal,
+    /// 2 strict. Needs a voice recording.
+    pub only_mine: u8,
+    /// The user's name in transcripts. Empty: "Me".
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

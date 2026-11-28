@@ -5,6 +5,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection};
 
+use crate::transcript::Transcript;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub id: i64,
@@ -70,7 +72,60 @@ impl History {
         if !has_uncertain {
             db.execute_batch("ALTER TABLE entries ADD COLUMN uncertain TEXT NOT NULL DEFAULT ''")?;
         }
+        // Added in 0.4: transcribed recordings, the transcript itself as JSON.
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS transcripts (
+                 id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                 created  INTEGER NOT NULL,
+                 title    TEXT    NOT NULL,
+                 duration REAL    NOT NULL DEFAULT 0,
+                 data     TEXT    NOT NULL
+             );",
+        )?;
         Ok(History { db })
+    }
+
+    // ---- transcripts
+
+    pub fn add_transcript(&self, t: &Transcript) -> Result<i64> {
+        self.db.execute(
+            "INSERT INTO transcripts (created, title, duration, data) VALUES (?1, ?2, ?3, ?4)",
+            params![t.created, t.title, t.duration as f64, serde_json::to_string(t)?],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    pub fn update_transcript(&self, id: i64, t: &Transcript) -> Result<()> {
+        self.db.execute(
+            "UPDATE transcripts SET title = ?1, duration = ?2, data = ?3 WHERE id = ?4",
+            params![t.title, t.duration as f64, serde_json::to_string(t)?, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn transcript(&self, id: i64) -> Result<Transcript> {
+        let data: String = self.db.query_row("SELECT data FROM transcripts WHERE id = ?1", params![id], |r| r.get(0))?;
+        Ok(serde_json::from_str(&data).context("damaged transcript")?)
+    }
+
+    /// Every transcript, newest first.
+    pub fn transcripts(&self) -> Result<Vec<(i64, Transcript)>> {
+        let mut stmt = self.db.prepare("SELECT id, data FROM transcripts ORDER BY created DESC, id DESC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, data) = row?;
+            match serde_json::from_str(&data) {
+                Ok(t) => out.push((id, t)),
+                Err(e) => log::warn!("transcript {id} is damaged: {e}"),
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn delete_transcript(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM transcripts WHERE id = ?1", params![id])?;
+        Ok(())
     }
 
     pub fn add(&self, e: &NewEntry) -> Result<i64> {
@@ -225,6 +280,25 @@ mod tests {
         assert_eq!(h.text(id).unwrap(), "send to Nakamura and Okonkwo");
         let edited = h.list("", 10).unwrap().into_iter().find(|x| x.id == id).unwrap();
         assert_eq!(edited.uncertain, vec!["Okonkwo"]);
+    }
+
+    #[test]
+    fn keeps_transcripts_apart_from_dictations() {
+        use crate::transcript::Paragraph;
+        let h = History::in_memory().unwrap();
+        let mut t = Transcript { title: "a.mp3".into(), created: 5, duration: 61.0, ..Default::default() };
+        t.paragraphs.push(Paragraph { start: 0.0, end: 2.0, speaker: None, text: "hello".into(), check: Vec::new() });
+        let id = h.add_transcript(&t).unwrap();
+        h.add_transcript(&Transcript { title: "b.mp3".into(), created: 9, ..Default::default() }).unwrap();
+        let all = h.transcripts().unwrap();
+        assert_eq!(all.iter().map(|(_, t)| t.title.as_str()).collect::<Vec<_>>(), vec!["b.mp3", "a.mp3"]);
+        t.paragraphs[0].text = "hello there".into();
+        h.update_transcript(id, &t).unwrap();
+        assert_eq!(h.transcript(id).unwrap(), t);
+        h.clear().unwrap(); // clearing the dictation history leaves transcripts alone
+        assert_eq!(h.transcripts().unwrap().len(), 2);
+        h.delete_transcript(id).unwrap();
+        assert_eq!(h.transcripts().unwrap().len(), 1);
     }
 
     #[test]

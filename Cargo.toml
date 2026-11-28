@@ -5,6 +5,7 @@ members = [
     "crates/dicte-text",
     "crates/dicte-engine-tinyasr",
     "crates/dicte-platform",
+    "crates/dicte-speaker",
     "crates/dicte-cli",
     "crates/dicte-desktop",
     "crates/dicte-android",
@@ -12,7 +13,7 @@ members = [
 exclude = ["vendor/tinyasr"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
@@ -21,6 +22,7 @@ dicte-core = { path = "crates/dicte-core", default-features = false }
 dicte-text = { path = "crates/dicte-text" }
 dicte-engine-tinyasr = { path = "crates/dicte-engine-tinyasr" }
 dicte-platform = { path = "crates/dicte-platform" }
+dicte-speaker = { path = "crates/dicte-speaker" }
 tinyasr = { path = "vendor/tinyasr" }
 
 anyhow = "1"

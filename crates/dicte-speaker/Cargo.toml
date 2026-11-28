@@ -1,0 +1,20 @@
+[package]
+name = "dicte-speaker"
+description = "Who is speaking: the user's voiceprint, a live filter that keeps only the user's words, and speaker labels for recordings (polyvoice)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+# Native INT8 kernels, models read from a local folder only: no network code is compiled in.
+polyvoice = { version = "1.0.0", default-features = false, features = ["pipeline-local"] }
+ureq = { version = "2.10", optional = true }
+
+[dev-dependencies]
+symphonia = { version = "0.5", default-features = false, features = ["flac"] }
+
+[features]
+# Fetching the speaker models over HTTPS, only when the user asks for them.
+download = ["dep:ureq"]

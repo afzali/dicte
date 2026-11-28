@@ -26,7 +26,14 @@ is when you ask it to download another speech model.
 - Words the model was unsure of are listed under each dictation, with a suggestion from your own
   vocabulary. Correct a dictation in History and Dicte offers to remember the fix.
 - Transcribe audio files (MP3, M4A, WAV, FLAC, OGG and more), such as a two-hour meeting, in
-  the background on several threads; text or Markdown, with or without time stamps.
+  the background on several threads. Transcripts are kept in a list until you delete them; open
+  one to read it right-to-left or left-to-right, correct paragraphs, and export it as text or
+  Markdown, with or without time stamps.
+- Speakers told apart in recordings ("Speaker 1", "Speaker 2"…), which you can name or correct
+  afterwards. Record your voice once (about 20 seconds) and your own words are labelled with your
+  name.
+- Only my voice: while you dictate, the words of other people nearby are left out (normal or
+  strict). It cannot separate two people speaking at the same moment.
 - Nine speech models covering 15 languages: pick one in Settings and it is downloaded on the
   spot. The interface is translatable too.
   English and Persian are included, with right-to-left layout.
@@ -81,6 +88,11 @@ you pick (about 30 MB, straight from the TinyASR repository; `HTTPS_PROXY` is ho
 also copy files into the folder by hand: they come from the `models` folder of the TinyASR
 repository and may stay gzipped. On Android the model is bundled with the app for now.
 
+Telling voices apart uses the [polyvoice](https://github.com/ekhodzitsky/polyvoice) models
+(WeSpeaker ResNet34 and pyannote segmentation, INT8, about 9 MB). Settings → Your voice downloads
+them into `models/speaker`. They run on this computer like everything else; your voice is kept
+only as a voice signature (`data/voiceprint.bin`), never as a recording.
+
 ## Building
 
 Requires a recent stable Rust toolchain (1.94 or newer).
@@ -94,6 +106,8 @@ The executable is `target/release/dicte.exe`. To try a model without the interfa
 ```
 cargo run --release -p dicte-cli -- recording.wav fa
 cargo run --release -p dicte-cli -- --mic
+cargo run --release -p dicte-cli -- --transcribe meeting.mp3 4 --timestamps --speakers
+cargo run --release -p dicte-cli -- --only-me my-reading.wav dictation.wav
 ```
 
 Run the tests with `cargo test --workspace`. Setting `DICTE_TEST_WAV` to a 16-bit WAV file makes
@@ -106,6 +120,7 @@ speaking.
 |---|---|
 | `crates/dicte-core` | Engine interface, microphone capture, resampling, file transcription, settings, history. No OS-specific code. |
 | `crates/dicte-text` | Persian normalisation (half-spaces, letters, punctuation, digits) and the learned vocabulary with spelling suggestions. No dependencies; builds for WebAssembly. |
+| `crates/dicte-speaker` | Who is speaking: the user's voiceprint, the live "only my voice" filter, speaker labels for recordings (polyvoice). |
 | `crates/dicte-engine-tinyasr` | The TinyASR backend. Another local model is another crate implementing `dicte_core::engine::Engine`. |
 | `crates/dicte-platform` | Global shortcut, inserting text into the focused field, overlay window. One module per operating system. |
 | `crates/dicte-desktop` | The desktop application: Slint interface, tray icon, translations (`locales/*.toml`). |

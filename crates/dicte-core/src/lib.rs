@@ -16,6 +16,10 @@ pub mod history;
 pub mod paths;
 pub mod resample;
 pub mod text;
+pub mod transcript;
+
+#[cfg(feature = "speaker")]
+pub use dicte_speaker as speaker;
 
 /// Sample rate every engine receives (mono `f32` in `[-1, 1]`).
 pub const SAMPLE_RATE: u32 = 16_000;
