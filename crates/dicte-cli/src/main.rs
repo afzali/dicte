@@ -66,7 +66,7 @@ fn transcribe(args: &[String], dirs: &[std::path::PathBuf], models: &[dicte_core
     let options = SessionOptions { languages, ..Default::default() };
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let started = Instant::now();
-    let segments = transcribe_file(&engine, std::path::Path::new(path), &options, workers, std::env::var_os("DICTE_DENOISE").is_some(), &cancel, &|done, total| {
+    let segments = transcribe_file(&engine, std::path::Path::new(path), &options, workers, &cancel, &|done, total| {
         match total {
             Some(t) => eprintln!("[{:.0}% of {:.0} s, {:.1} s elapsed]", 100.0 * done / t, t, started.elapsed().as_secs_f32()),
             None => eprintln!("[{done:.0} s done]"),
@@ -158,10 +158,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let mut pcm = read_wav(input)?;
-    if std::env::var_os("DICTE_DENOISE").is_some() {
-        pcm = dicte_core::denoise::Denoiser::clean(&pcm);
-    }
+    let pcm = read_wav(input)?;
     let seconds = pcm.len() as f32 / SAMPLE_RATE as f32;
     let t = Instant::now();
     // Fed in 100 ms pieces, as the microphone would deliver it.

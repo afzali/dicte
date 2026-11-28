@@ -142,7 +142,6 @@ pub fn transcribe_file(
     path: &Path,
     options: &SessionOptions,
     workers: usize,
-    denoise: bool,
     cancel: &AtomicBool,
     progress: &(dyn Fn(f64, Option<f64>) + Sync),
 ) -> Result<Vec<Segment>> {
@@ -161,7 +160,6 @@ pub fn transcribe_file(
                     if cancel.load(Ordering::Relaxed) {
                         continue;
                     }
-                    let pcm = if denoise { crate::denoise::Denoiser::clean(&pcm) } else { pcm };
                     let offset = start as f32 / SAMPLE_RATE as f32;
                     let mut segments = Vec::new();
                     for mut s in engine.transcribe(&pcm, options) {

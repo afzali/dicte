@@ -33,7 +33,7 @@ enum Command {
     Stop,
     Cancel,
     SetEngine(Option<Box<dyn Engine>>),
-    SetOptions { session: SessionOptions, input_device: String, denoise: bool },
+    SetOptions { session: SessionOptions, input_device: String },
     Shutdown,
 }
 
@@ -58,9 +58,8 @@ impl Dictation {
         let _ = self.tx.send(Command::SetEngine(engine));
     }
 
-    /// `denoise`: run RNNoise on the microphone audio before recognition.
-    pub fn set_options(&self, session: SessionOptions, input_device: String, denoise: bool) {
-        let _ = self.tx.send(Command::SetOptions { session, input_device, denoise });
+    pub fn set_options(&self, session: SessionOptions, input_device: String) {
+        let _ = self.tx.send(Command::SetOptions { session, input_device });
     }
 
     pub fn start(&self) {
@@ -92,11 +91,10 @@ struct State {
     engine: Option<Box<dyn Engine>>,
     session: SessionOptions,
     input_device: String,
-    denoise: bool,
 }
 
 fn worker(rx: Receiver<Command>, on_event: impl Fn(DictationEvent)) {
-    let mut state = State { engine: None, session: SessionOptions::default(), input_device: String::new(), denoise: false };
+    let mut state = State { engine: None, session: SessionOptions::default(), input_device: String::new() };
     let mut queued: Vec<Command> = Vec::new();
     loop {
         let cmd = if queued.is_empty() {
@@ -110,10 +108,9 @@ fn worker(rx: Receiver<Command>, on_event: impl Fn(DictationEvent)) {
         match cmd {
             Command::Shutdown => return,
             Command::SetEngine(e) => state.engine = e,
-            Command::SetOptions { session, input_device, denoise } => {
+            Command::SetOptions { session, input_device } => {
                 state.session = session;
                 state.input_device = input_device;
-                state.denoise = denoise;
             }
             Command::Stop | Command::Cancel => {}
             Command::Start => {
@@ -121,7 +118,7 @@ fn worker(rx: Receiver<Command>, on_event: impl Fn(DictationEvent)) {
                     on_event(DictationEvent::Error("no speech model is loaded".into()));
                     continue;
                 };
-                if let Err(e) = run(engine, &state.session, &state.input_device, state.denoise, &rx, &mut queued, &on_event) {
+                if let Err(e) = run(engine, &state.session, &state.input_device, &rx, &mut queued, &on_event) {
                     on_event(DictationEvent::Error(format!("{e:#}")));
                 }
             }
@@ -135,15 +132,12 @@ fn run(
     engine: &dyn Engine,
     options: &SessionOptions,
     input_device: &str,
-    denoise: bool,
     rx: &Receiver<Command>,
     queued: &mut Vec<Command>,
     on_event: &impl Fn(DictationEvent),
 ) -> anyhow::Result<()> {
     let (capture, audio) = Capture::start(input_device)?;
     let mut session = engine.start(options);
-    let mut denoiser = denoise.then(crate::denoise::Denoiser::new);
-    let mut clean = Vec::new();
     let started = Instant::now();
     let mut committed: Vec<String> = Vec::new();
     on_event(DictationEvent::Started);
@@ -178,14 +172,7 @@ fn run(
             recv(audio) -> chunk => match chunk {
                 Ok(chunk) => {
                     on_event(DictationEvent::Level(chunk.level));
-                    match denoiser.as_mut() {
-                        Some(d) => {
-                            clean.clear();
-                            d.process(&chunk.pcm, &mut clean);
-                            handle(session.push(&clean), &mut committed);
-                        }
-                        None => handle(session.push(&chunk.pcm), &mut committed),
-                    }
+                    handle(session.push(&chunk.pcm), &mut committed);
                 }
                 Err(_) => break, // the microphone went away
             },

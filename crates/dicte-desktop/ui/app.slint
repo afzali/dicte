@@ -87,8 +87,7 @@ component HistoryCard inherits Card {
     in property <HistoryItem> item;
     callback copy();
     callback remove();
-    callback save(string);
-    property <bool> editing: false;
+    callback edit();
     background: touch.has-hover ? Theme.card-hover : Theme.card;
     touch := TouchArea { }
     // The time on the reading side, the text and its details beside it.
@@ -103,7 +102,7 @@ component HistoryCard inherits Card {
         VerticalLayout {
             horizontal-stretch: 1;
             spacing: 6px;
-            if !root.editing: Text {
+            Text {
                 text: root.item.text;
                 color: Theme.text;
                 font-family: Theme.font;
@@ -111,38 +110,7 @@ component HistoryCard inherits Card {
                 wrap: word-wrap;
                 horizontal-alignment: root.item.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
             }
-            // Correcting a dictation: what changed can become a dictionary rule.
-            if root.editing: VerticalLayout {
-                spacing: 8px;
-                editor := TextEdit {
-                    text: root.item.text;
-                    min-height: 80px;
-                    wrap: word-wrap;
-                    font-size: 14px;
-                    horizontal-alignment: root.item.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: Tr.rtl ? LayoutAlignment.end : LayoutAlignment.start;
-                    if Tr.rtl: Button {
-                        text: Tr.t("Cancel");
-                        clicked => { root.editing = false; }
-                    }
-                    Button {
-                        text: Tr.t("Save");
-                        primary: true;
-                        clicked => {
-                            root.editing = false;
-                            root.save(editor.text);
-                        }
-                    }
-                    if !Tr.rtl: Button {
-                        text: Tr.t("Cancel");
-                        clicked => { root.editing = false; }
-                    }
-                }
-            }
-            if root.item.unsure != "" && !root.editing: Label {
+            if root.item.unsure != "": Label {
                 text: root.item.unsure;
                 font-size: 12px;
                 color: Theme.warn;
@@ -161,7 +129,7 @@ component HistoryCard inherits Card {
                 }
                 if Tr.rtl: IconButton {
                     icon: Icons.edit;
-                    clicked => { root.editing = true; }
+                    clicked => { root.edit(); }
                 }
                 Label {
                     text: root.item.meta;
@@ -172,7 +140,7 @@ component HistoryCard inherits Card {
                 }
                 if !Tr.rtl: IconButton {
                     icon: Icons.edit;
-                    clicked => { root.editing = true; }
+                    clicked => { root.edit(); }
                 }
                 if !Tr.rtl: IconButton {
                     icon: Icons.copy;
@@ -273,7 +241,6 @@ export component MainWindow inherits Window {
     in-out property <bool> suffix-zwnj;
     in-out property <bool> persian-punctuation;
     in-out property <bool> persian-digits;
-    in-out property <bool> denoise;
 
     // Transcribing a file
     in property <string> file-name;
@@ -312,6 +279,14 @@ export component MainWindow inherits Window {
     property <string> new-from;
     property <string> new-to;
     property <string> new-keyword;
+
+    // The dictation being corrected in the editor dialog.
+    property <bool> editor-open: false;
+    property <HistoryItem> editor-item;
+    function open-editor(item: HistoryItem) {
+        root.editor-item = item;
+        root.editor-open = true;
+    }
     function submit-keyword() {
         if root.new-keyword != "" {
             root.add-keyword(root.new-keyword);
@@ -620,7 +595,7 @@ export component MainWindow inherits Window {
                             item: item;
                             copy => { root.copy-entry(item.id); }
                             remove => { root.delete-entry(item.id); }
-                            save(text) => { root.edit-entry(item.id, text); }
+                            edit => { root.open-editor(item); }
                         }
                     }
                 }
@@ -978,14 +953,6 @@ export component MainWindow inherits Window {
                             }
                         }
                         Row {
-                            title: Tr.t("Noise reduction (experimental)");
-                            hint: Tr.t("Removes background noise before recognition. In tests it lowered accuracy, because the model already copes with noise; try it if your room is very loud.");
-                            Toggle {
-                                on <=> root.denoise;
-                                toggled(v) => { root.changed("denoise", v ? 1 : 0); }
-                            }
-                        }
-                        Row {
                             title: Tr.t("Microphone");
                             last: true;
                             ComboBox {
@@ -1312,6 +1279,96 @@ export component MainWindow inherits Window {
                                 text: Tr.t("Open");
                                 clicked => { root.open-models-dir(); }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Correcting a dictation: a dialog over a dimmed window. What changed can then be added
+    // to the dictionary.
+    if root.editor-open: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #00000099;
+        // a click beside the dialog closes it
+        TouchArea {
+            clicked => { root.editor-open = false; }
+        }
+        Rectangle {
+            width: min(680px, parent.width - 64px);
+            height: min(460px, parent.height - 64px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 30px;
+            drop-shadow-color: #00000088;
+            // clicks inside the dialog stay inside
+            TouchArea { }
+            VerticalLayout {
+                padding: 22px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Label {
+                        text: Tr.t("Edit dictation");
+                        font-size: 17px;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                    }
+                    Label {
+                        text: root.editor-item.time;
+                        font-size: 12px;
+                        color: Theme.muted;
+                        horizontal-stretch: 0;
+                    }
+                }
+                Label {
+                    text: Tr.t("Fix the text as it should have been written. Dicte will offer to remember each change in your dictionary.");
+                    font-size: 12.5px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+                dialog-editor := TextEdit {
+                    text: root.editor-item.text;
+                    vertical-stretch: 1;
+                    wrap: word-wrap;
+                    font-size: 15px;
+                    horizontal-alignment: root.editor-item.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+                    init => { self.focus(); }
+                }
+                Label {
+                    text: root.editor-item.meta;
+                    font-size: 11.5px;
+                    color: Theme.muted;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: Tr.rtl ? LayoutAlignment.start : LayoutAlignment.end;
+                    if Tr.rtl: Button {
+                        text: Tr.t("Save");
+                        primary: true;
+                        clicked => {
+                            root.edit-entry(root.editor-item.id, dialog-editor.text);
+                            root.editor-open = false;
+                        }
+                    }
+                    Button {
+                        text: Tr.t("Cancel");
+                        clicked => { root.editor-open = false; }
+                    }
+                    if !Tr.rtl: Button {
+                        text: Tr.t("Save");
+                        primary: true;
+                        clicked => {
+                            root.edit-entry(root.editor-item.id, dialog-editor.text);
+                            root.editor-open = false;
                         }
                     }
                 }

@@ -700,7 +700,6 @@ impl App {
                 keyword_weight: dicte_core::engine::keyword_weight(config.recognition.keyword_strength),
             },
             config.audio.input_device.clone(),
-            config.audio.denoise,
         );
     }
 
@@ -1087,7 +1086,6 @@ impl App {
         m.set_persian_punctuation(config.writing.persian_punctuation);
         m.set_persian_digits(config.writing.persian_digits);
         m.set_suggestions(config.writing.suggestions);
-        m.set_denoise(config.audio.denoise);
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
         let choices: Vec<usize> = [1, 2, 4, 8].into_iter().filter(|&w| w == 1 || w <= cores).collect();
         let workers = if config.files.workers == 0 { default_workers() } else { config.files.workers };
@@ -1253,10 +1251,6 @@ impl App {
             "persian-digits" => {
                 self.update_config(|c| c.writing.persian_digits = on);
             }
-            "denoise" => {
-                let config = self.update_config(|c| c.audio.denoise = on);
-                self.apply_session_options(&config);
-            }
             "file-workers" => {
                 let workers = self.state.borrow().worker_choices.get(index).copied().unwrap_or(1);
                 self.update_config(|c| c.files.workers = workers);
@@ -1385,7 +1379,6 @@ impl App {
             keyword_weight: dicte_core::engine::keyword_weight(config.recognition.keyword_strength),
         };
         let workers = if config.files.workers == 0 { default_workers() } else { config.files.workers };
-        let denoise = config.audio.denoise;
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut st = self.state.borrow_mut();
@@ -1404,7 +1397,7 @@ impl App {
                 // One recognition thread per worker: the workers are the parallelism.
                 let result = TinyAsrEngine::load(&model, &dirs, 1).and_then(|engine| {
                     post(UiEvent::FileProgress { done: 0.0, total: dicte_core::files::duration(&path) });
-                    dicte_core::files::transcribe_file(&engine, &path, &options, workers, denoise, &cancel, &|done, total| {
+                    dicte_core::files::transcribe_file(&engine, &path, &options, workers, &cancel, &|done, total| {
                         post(UiEvent::FileProgress { done, total })
                     })
                 });

@@ -145,9 +145,6 @@ impl Default for OutputConfig {
 pub struct AudioConfig {
     /// Microphone name. Empty: the system default.
     pub input_device: String,
-    /// Experimental: remove background noise (RNNoise) before recognition. Off by default: in
-    /// tests it lowered accuracy, as the model is trained on noisy audio already.
-    pub denoise: bool,
 }
 
 /// Transcribing audio files.
