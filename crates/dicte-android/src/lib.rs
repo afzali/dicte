@@ -224,6 +224,7 @@ fn process(input: &str, rules: &str, flags: i32) -> String {
         suffix_zwnj: flags & 2 != 0,
         persian_punctuation: flags & 4 != 0,
         persian_digits: flags & 8 != 0,
+        suggestions: false,
     };
     text::process(input, &writing, &rules)
 }
