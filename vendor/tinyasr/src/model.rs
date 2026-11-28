@@ -1146,6 +1146,7 @@ pub struct Hyp {
     dec: Decoding,
     logp: f32,
     toks: Vec<Token>,
+    bias: crate::bias::BiasState, // keyword biasing (Dicte)
     pending: bool, // TDT beam: the last token is not yet in `dec` (advanced only if the hypothesis survives pruning)
 }
 
@@ -1778,13 +1779,14 @@ impl Model {
     /// modified_beam_search (icefall beam_search.py): per frame, every hypothesis is extended by its log-softmax over the
     /// language's tokens; the `beam` best (hypothesis, token) pairs survive, blank keeping the text; at most one token
     /// per frame; hypotheses with the same tokens are merged (log-add). Continues from `hyps`.
-    fn beam_rnnt(&self, enc: &[f32], t: usize, lang: usize, hyps: &mut Vec<Hyp>, frame0: u32, beam: usize) {
+    fn beam_rnnt(&self, enc: &[f32], t: usize, lang: usize, hyps: &mut Vec<Hyp>, frame0: u32, beam: usize, bias: Option<&crate::bias::Bias>) {
         for h in hyps.iter_mut() {
             self.ensure_lang(&mut h.dec, lang);
         }
         let ep = self.joiner.enc.apply(enc, t);
         let mut ihc = IhCache::default();
         let (out, ids) = &self.joiner.out[lang];
+        let k_of = if bias.is_some() { Model::index_of_ids(ids) } else { Vec::new() };
         for i in 0..t {
             let mut cand: Vec<(f32, usize, usize, f32)> = Vec::new(); // (score, hyp, output index, token logp)
             let nh = hyps.len();
@@ -1795,8 +1797,26 @@ impl Model {
                 let logit = &lg[hi * vn..(hi + 1) * vn];
                 let m = logit.iter().cloned().fold(f32::MIN, f32::max);
                 let lse = crate::kernels::log_sum_exp(logit, m);
+                let start = cand.len();
                 for (k, &v) in logit.iter().enumerate() {
                     cand.push((hy.logp + v - lse, hi, k, v - lse));
+                }
+                if let Some(b) = bias {
+                    // every token but blank: a match in progress breaks off, unless the token is one
+                    // of the few that continue it or start another keyword
+                    let flat = b.flat(hy.bias);
+                    if flat != 0.0 {
+                        for (k, c) in cand[start..].iter_mut().enumerate() {
+                            if ids[k] != 0 {
+                                c.0 += flat;
+                            }
+                        }
+                    }
+                    for id in b.special(hy.bias) {
+                        if let Some(&k) = k_of.get(id as usize).filter(|&&k| k != usize::MAX) {
+                            cand[start + k].0 += b.step(hy.bias, id).0 - flat;
+                        }
+                    }
                 }
             }
             let n = beam.min(cand.len());
@@ -1810,6 +1830,9 @@ impl Model {
                 if id != 0 {
                     hy.toks.push(Token { id, frame: frame0 + i as u32, logp: lp });
                     hy.pending = true;
+                    if let Some(b) = bias {
+                        hy.bias = b.step(hy.bias, id).1;
+                    }
                 }
                 if let Some(o) = next.iter_mut().find(|o| o.toks.len() == hy.toks.len() && o.toks.iter().zip(&hy.toks).all(|(a, b)| a.id == b.id)) {
                     let (a, b) = (o.logp.max(hy.logp), o.logp.min(hy.logp));
@@ -1825,10 +1848,11 @@ impl Model {
         }
     }
 
-    fn beam_tdt(&self, dur: &Linear, enc: &[f32], t: usize, lang: usize, beam: usize) -> Vec<Token> {
+    fn beam_tdt(&self, dur: &Linear, enc: &[f32], t: usize, lang: usize, beam: usize, bias: Option<&crate::bias::Bias>) -> Vec<Token> {
         let ep = self.joiner.enc.apply(enc, t);
         let mut ihc = IhCache::default();
         let (out, ids) = &self.joiner.out[lang];
+        let k_of = if bias.is_some() { Model::index_of_ids(ids) } else { Vec::new() };
         let lsm = |v: &[f32]| {
             let m = v.iter().cloned().fold(f32::MIN, f32::max);
             let lse = crate::kernels::log_sum_exp(v, m);
@@ -1872,17 +1896,35 @@ impl Model {
                 for (hi, hy) in cur.iter().enumerate() {
                     let lt = lsm(&lgall[hi * vn..(hi + 1) * vn]);
                     let ld = lsm(&ldall[hi * dn..(hi + 1) * dn]);
+                    // the token scores the search ranks by: with keyword biasing (Dicte); `lt` itself
+                    // stays the model's own probability, kept on the token
+                    let mut lb = lt.clone();
+                    if let Some(b) = bias {
+                        let flat = b.flat(hy.bias);
+                        if flat != 0.0 {
+                            for (k, v) in lb.iter_mut().enumerate() {
+                                if ids[k] != 0 {
+                                    *v += flat;
+                                }
+                            }
+                        }
+                        for id in b.special(hy.bias) {
+                            if let Some(&k) = k_of.get(id as usize).filter(|&&k| k != usize::MAX) {
+                                lb[k] = lt[k] + b.step(hy.bias, id).0;
+                            }
+                        }
+                    }
                     // this hypothesis' best `beam` (token, duration) pairs
                     let mut cand: Vec<(f32, usize, usize)> = Vec::new();
                     let mut order: Vec<usize> = (0..lt.len()).collect();
                     let kk = beam.min(order.len());
-                    order.select_nth_unstable_by(kk - 1, |a, b| lt[*b].total_cmp(&lt[*a]));
+                    order.select_nth_unstable_by(kk - 1, |a, b| lb[*b].total_cmp(&lb[*a]));
                     for &k in &order[..kk] {
                         for (d, &l) in ld.iter().enumerate() {
                             if ids[k] == 0 && d == 0 {
                                 continue;
                             }
-                            cand.push((hy.logp + lt[k] + l, k, d));
+                            cand.push((hy.logp + lb[k] + l, k, d));
                         }
                     }
                     let n = beam.min(cand.len());
@@ -1894,6 +1936,9 @@ impl Model {
                         if id != 0 {
                             nh.toks.push(Token { id, frame: i as u32, logp: lt[k] });
                             nh.pending = true;
+                            if let Some(b) = bias {
+                                nh.bias = b.step(hy.bias, id).1;
+                            }
                         }
                         if d == 0 {
                             push(&mut stay, nh);
@@ -1919,11 +1964,22 @@ impl Model {
     }
 
     fn start_beam(&self, lang: usize) -> Vec<Hyp> {
-        vec![Hyp { dec: Decoding::new(self, lang), logp: 0.0, toks: Vec::new(), pending: false }]
+        vec![Hyp { dec: Decoding::new(self, lang), logp: 0.0, toks: Vec::new(), pending: false, bias: Default::default() }]
     }
 
+    /// The best hypothesis; a keyword match still open at the end gives its bonus back.
     fn best(hyps: &[Hyp]) -> Vec<Token> {
-        hyps.iter().max_by(|a, b| a.logp.total_cmp(&b.logp)).map(|h| h.toks.clone()).unwrap_or_default()
+        let score = |h: &Hyp| h.logp - h.bias.pending;
+        hyps.iter().max_by(|a, b| score(a).total_cmp(&score(b))).map(|h| h.toks.clone()).unwrap_or_default()
+    }
+
+    /// Output index of each token id (for keyword biasing); `usize::MAX` for ids not in this output block.
+    fn index_of_ids(ids: &[u32]) -> Vec<usize> {
+        let mut k_of = vec![usize::MAX; ids.iter().map(|&i| i as usize + 1).max().unwrap_or(0)];
+        for (k, &id) in ids.iter().enumerate() {
+            k_of[id as usize] = k;
+        }
+        k_of
     }
 
     /// TDT greedy (tdt_decode.py): after a token or blank the frame pointer moves on by the predicted duration (a blank
@@ -1972,9 +2028,9 @@ impl Model {
     /// this thread alone (the encoder still on all): its steps are small, and the other threads sleep through it
     /// instead of spinning between them (live re-decodes on a phone: ~10% fewer cycles, words ~7 ms later). The same
     /// results either way.
-    pub fn full(&self, audio: &[f32], lang: usize, beam: usize, serial_dec: bool) -> Vec<Token> {
+    pub fn full(&self, audio: &[f32], lang: usize, beam: usize, serial_dec: bool, bias: Option<&crate::bias::Bias>) -> Vec<Token> {
         match self.encode_audio(audio, lang) {
-            Some((enc, te)) => self.search(&enc, te, lang, beam, serial_dec),
+            Some((enc, te)) => self.search(&enc, te, lang, beam, serial_dec, bias),
             None => Vec::new(),
         }
     }
@@ -1990,14 +2046,16 @@ impl Model {
     }
 
     /// The decoding of an encoder output (`te` frames): beam search, or greedy for `beam` 1.
-    pub fn search(&self, enc: &[f32], te: usize, lang: usize, beam: usize, serial_dec: bool) -> Vec<Token> {
+    /// `bias`: keywords to favour (Dicte; beam search only).
+    pub fn search(&self, enc: &[f32], te: usize, lang: usize, beam: usize, serial_dec: bool, bias: Option<&crate::bias::Bias>) -> Vec<Token> {
+        let bias = bias.filter(|b| !b.is_empty());
         let search = || {
             if beam > 1 {
                 if let Some(dur) = &self.dur {
-                    return self.beam_tdt(dur, enc, te, lang, beam);
+                    return self.beam_tdt(dur, enc, te, lang, beam, bias);
                 }
                 let mut hyps = self.start_beam(lang);
-                self.beam_rnnt(enc, te, lang, &mut hyps, 0, beam);
+                self.beam_rnnt(enc, te, lang, &mut hyps, 0, beam, bias);
                 return Model::best(&hyps);
             }
             let mut dec = Decoding::new(self, lang);

@@ -71,6 +71,10 @@ class MainActivity : Activity() {
         bindSwitch(R.id.auto_return, prefs.autoReturn) { prefs.autoReturn = it }
         bindSwitch(R.id.trailing_space, prefs.trailingSpace) { prefs.trailingSpace = it }
         bindSwitch(R.id.keep_history, prefs.keepHistory) { prefs.keepHistory = it }
+        bindSwitch(R.id.verb_zwnj, prefs.verbZwnj) { prefs.verbZwnj = it }
+        bindSwitch(R.id.suffix_zwnj, prefs.suffixZwnj) { prefs.suffixZwnj = it }
+        bindSwitch(R.id.persian_punctuation, prefs.persianPunctuation) { prefs.persianPunctuation = it }
+        bindSwitch(R.id.persian_digits, prefs.persianDigits) { prefs.persianDigits = it }
 
         findViewById<Button>(R.id.add_rule).setOnClickListener { addRule() }
         findViewById<Button>(R.id.clear_history).setOnClickListener { button ->

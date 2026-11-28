@@ -124,7 +124,7 @@ class DicteIme : InputMethodService(), Dictation.Listener {
         spoken.clear()
         spokenLanguage = prefs.language
         shownLevel = 0f
-        dictation = Dictation(state.handle, prefs.language, testWav(), this).also { it.start() }
+        dictation = Dictation(state.handle, prefs.language, prefs.keywords, testWav(), this).also { it.start() }
         render()
     }
 
@@ -145,7 +145,7 @@ class DicteIme : InputMethodService(), Dictation.Listener {
             when (event) {
                 is Event.Partial -> input.setComposingText(event.text, 1)
                 is Event.Commit -> {
-                    val sentence = Native.applyRules(event.text, prefs.encodedRules)
+                    val sentence = Native.process(event.text, prefs.encodedRules, prefs.writingFlags)
                     if (sentence.isNotBlank()) {
                         spoken += sentence
                         input.commitText(if (prefs.trailingSpace) "$sentence " else sentence, 1)

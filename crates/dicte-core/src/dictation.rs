@@ -18,8 +18,8 @@ pub enum DictationEvent {
     Level(f32),
     /// Text still being refined; replaces the previous one.
     Partial(String),
-    /// A final sentence.
-    Commit(String),
+    /// A final sentence, and the words in it the model was unsure of.
+    Commit { text: String, uncertain: Vec<String> },
     /// The recogniser is now working in this language.
     Language(String),
     /// The dictation ended. `text` is everything that was committed, joined with spaces.
@@ -145,10 +145,12 @@ fn run(
     let handle = |events: Vec<EngineEvent>, committed: &mut Vec<String>| {
         for e in events {
             match e {
-                EngineEvent::Commit(t) => {
-                    if !t.trim().is_empty() {
-                        committed.push(t.trim().to_string());
-                        on_event(DictationEvent::Commit(t.trim().to_string()));
+                EngineEvent::Commit { text, words } => {
+                    let text = text.trim().to_string();
+                    if !text.is_empty() {
+                        committed.push(text.clone());
+                        let uncertain = words.iter().filter(|w| w.is_uncertain()).map(|w| w.text.clone()).collect();
+                        on_event(DictationEvent::Commit { text, uncertain });
                     }
                 }
                 EngineEvent::Partial(t) => on_event(DictationEvent::Partial(t)),

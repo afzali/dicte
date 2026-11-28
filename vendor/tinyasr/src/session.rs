@@ -194,7 +194,7 @@ impl<'m> Session<'m> {
         let mut ws: Vec<W> = ws.iter().zip(texts).map(|(w, text)| W { w: text, ..w.clone() }).collect();
         ws = units(ws, self.m.asr.langs[self.lang].units);
         let sp = spans(&ws, from, |f| usize::try_from(f - f0).ok().and_then(|i| self.vf.get(i).copied()));
-        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
+        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join, logp: w.lp }).collect()
     }
 
     fn stream_words(&self) -> Vec<W> {
@@ -286,7 +286,7 @@ impl<'m> Session<'m> {
             w.text = close(&w.text, false, lang);
         }
         let mut key = String::new();
-        for w in open.iter().chain([Word { text: "\0".into(), start: 0.0, end: 0.0, join: false }].iter()).chain(&tail) {
+        for w in open.iter().chain([Word { text: "\0".into(), start: 0.0, end: 0.0, join: false, logp: 0.0 }].iter()).chain(&tail) {
             key.push_str(&w.text);
             key.push(' ');
         }
@@ -315,7 +315,7 @@ impl<'m> Session<'m> {
         }
         let t0 = self.now();
         // the search on this thread: other threads sleep through its small steps (fewer cycles, a few ms later)
-        let (tk, picked) = self.m.full(&x, &self.langs, self.opt.beam, true);
+        let (tk, picked) = self.m.full(&x, &self.langs, self.opt.beam, true, self.opt.bias.as_deref());
         if let Some(l) = picked.filter(|&l| l != self.lang) {
             // the model picked another language: the stream follows
             self.lang = l;

@@ -17,6 +17,8 @@ pub struct Entry {
     pub language: String,
     pub duration_ms: i64,
     pub model: String,
+    /// Words the recogniser was unsure of, as they appear in `text`.
+    pub uncertain: Vec<String>,
 }
 
 /// A dictation about to be stored.
@@ -29,6 +31,7 @@ pub struct NewEntry {
     pub language: String,
     pub duration_ms: i64,
     pub model: String,
+    pub uncertain: Vec<String>,
 }
 
 pub struct History {
@@ -62,14 +65,19 @@ impl History {
              );
              CREATE INDEX IF NOT EXISTS entries_timestamp ON entries (timestamp DESC);",
         )?;
+        // Added in 0.3: the words the recogniser was unsure of, tab-separated.
+        let has_uncertain = db.prepare("SELECT 1 FROM pragma_table_info('entries') WHERE name = 'uncertain'")?.exists([])?;
+        if !has_uncertain {
+            db.execute_batch("ALTER TABLE entries ADD COLUMN uncertain TEXT NOT NULL DEFAULT ''")?;
+        }
         Ok(History { db })
     }
 
     pub fn add(&self, e: &NewEntry) -> Result<i64> {
         self.db.execute(
-            "INSERT INTO entries (timestamp, text, app, window_title, language, duration_ms, model)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![e.timestamp, e.text, e.app, e.window_title, e.language, e.duration_ms, e.model],
+            "INSERT INTO entries (timestamp, text, app, window_title, language, duration_ms, model, uncertain)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![e.timestamp, e.text, e.app, e.window_title, e.language, e.duration_ms, e.model, e.uncertain.join("\t")],
         )?;
         Ok(self.db.last_insert_rowid())
     }
@@ -78,7 +86,7 @@ impl History {
     pub fn list(&self, query: &str, limit: usize) -> Result<Vec<Entry>> {
         let pattern = format!("%{}%", query.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
         let mut stmt = self.db.prepare(
-            "SELECT id, timestamp, text, app, window_title, language, duration_ms, model
+            "SELECT id, timestamp, text, app, window_title, language, duration_ms, model, uncertain
              FROM entries
              WHERE text LIKE ?1 ESCAPE '\\' OR app LIKE ?1 ESCAPE '\\' OR window_title LIKE ?1 ESCAPE '\\'
              ORDER BY timestamp DESC, id DESC
@@ -94,6 +102,7 @@ impl History {
                 language: r.get(5)?,
                 duration_ms: r.get(6)?,
                 model: r.get(7)?,
+                uncertain: r.get::<_, String>(8)?.split('\t').filter(|w| !w.is_empty()).map(String::from).collect(),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -151,6 +160,15 @@ mod tests {
         assert_eq!(h.list("دنیا", 10).unwrap().len(), 1);
         assert_eq!(h.list("chrome", 10).unwrap()[0].text, "hello world");
         assert_eq!(h.list("100%", 10).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn keeps_uncertain_words() {
+        let h = History::in_memory().unwrap();
+        let mut e = entry(1, "deploy dicte now", "");
+        e.uncertain = vec!["dicte".into(), "now".into()];
+        h.add(&e).unwrap();
+        assert_eq!(h.list("", 10).unwrap()[0].uncertain, vec!["dicte", "now"]);
     }
 
     #[test]

@@ -41,6 +41,12 @@
     <string name="trailing_space">Add a space after each sentence</string>
     <string name="keep_history">Keep history (text only, on this phone)</string>
 
+    <string name="writing_title">Persian writing</string>
+    <string name="verb_zwnj">Half-space in verbs (می‌رود)</string>
+    <string name="suffix_zwnj">Half-space before suffixes (کتاب‌ها)</string>
+    <string name="persian_punctuation">Persian punctuation (، ؟ ؛)</string>
+    <string name="persian_digits">Persian digits (۱۲۳)</string>
+
     <string name="dictionary_title">Dictionary</string>
     <string name="dictionary_hint">Whenever Dicte hears the first text, it writes the second.</string>
     <string name="rule_from">When I say…</string>

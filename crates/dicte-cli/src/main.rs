@@ -33,7 +33,18 @@ fn read_wav(path: &str) -> Result<Vec<f32>> {
 fn print(events: Vec<EngineEvent>) {
     for e in events {
         match e {
-            EngineEvent::Commit(t) => println!("{t}"),
+            EngineEvent::Commit { text, words } => {
+                let unsure: Vec<String> = words
+                    .iter()
+                    .filter(|w| w.is_uncertain())
+                    .map(|w| format!("{} ({:.0}%)", w.text, w.confidence * 100.0))
+                    .collect();
+                if unsure.is_empty() {
+                    println!("{text}");
+                } else {
+                    println!("{text}    [unsure: {}]", unsure.join(", "));
+                }
+            }
             EngineEvent::Language(l) => eprintln!("[language: {l}]"),
             EngineEvent::Partial(_) => {}
         }
@@ -79,7 +90,13 @@ fn main() -> Result<()> {
     let t = Instant::now();
     let engine = TinyAsrEngine::load(model, &dirs, 0)?;
     eprintln!("[model {} loaded in {:.2} s, languages {:?}]", model.id, t.elapsed().as_secs_f32(), engine.languages());
-    let options = SessionOptions { languages: args[1..].to_vec() };
+    // Arguments after the input: language codes, and keywords as +word (e.g. +Dicte).
+    let languages = args[1..].iter().filter(|a| !a.starts_with('+')).cloned().collect();
+    let keywords = args[1..].iter().filter_map(|a| a.strip_prefix('+')).map(String::from).collect();
+    let mut options = SessionOptions { languages, keywords, ..Default::default() };
+    if let Some(w) = std::env::var("DICTE_KEYWORD_WEIGHT").ok().and_then(|w| w.parse().ok()) {
+        options.keyword_weight = w;
+    }
     let mut session = engine.start(&options);
 
     if input == "--mic" {

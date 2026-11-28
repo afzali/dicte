@@ -1,0 +1,8 @@
+[package]
+name = "dicte-text"
+description = "Persian text normalisation for dictation: half-spaces, letters, spacing, punctuation. No dependencies; builds for WebAssembly too."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

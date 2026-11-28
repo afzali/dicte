@@ -14,6 +14,8 @@ export struct HistoryItem {
     // The day heading shown above the first dictation of each day; empty for the others.
     day: string,
     time: string,
+    // The words the recogniser was unsure of, ready to show; empty if none.
+    unsure: string,
 }
 
 export struct RuleItem {
@@ -107,6 +109,12 @@ component HistoryCard inherits Card {
                 wrap: word-wrap;
                 horizontal-alignment: root.item.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
             }
+            if root.item.unsure != "": Label {
+                text: root.item.unsure;
+                font-size: 12px;
+                color: Theme.warn;
+                wrap: word-wrap;
+            }
             HorizontalLayout {
                 spacing: 2px;
                 if Tr.rtl: IconButton {
@@ -181,6 +189,10 @@ export component MainWindow inherits Window {
     in property <[RuleItem]> rules;
     callback add-rule(string, string);
     callback delete-rule(int);
+    in property <[string]> keywords;
+    callback add-keyword(string);
+    callback delete-keyword(int);
+    in-out property <int> keyword-strength;
 
     // Settings. `changed(key, value)` reports an index, or 0/1 for a switch.
     in property <[string]> ui-languages;
@@ -207,6 +219,10 @@ export component MainWindow inherits Window {
     in-out property <bool> live;
     in-out property <bool> trailing-space;
     in-out property <bool> history-enabled;
+    in-out property <bool> verb-zwnj;
+    in-out property <bool> suffix-zwnj;
+    in-out property <bool> persian-punctuation;
+    in-out property <bool> persian-digits;
     callback changed(string, int);
 
     // About
@@ -224,6 +240,13 @@ export component MainWindow inherits Window {
     property <bool> confirm-clear: false;
     property <string> new-from;
     property <string> new-to;
+    property <string> new-keyword;
+    function submit-keyword() {
+        if root.new-keyword != "" {
+            root.add-keyword(root.new-keyword);
+            root.new-keyword = "";
+        }
+    }
     function submit-rule() {
         if root.new-from != "" && root.new-to != "" {
             root.add-rule(root.new-from, root.new-to);
@@ -550,6 +573,77 @@ export component MainWindow inherits Window {
                     }
                 }
             }
+            // Words to favour while recognising: names, terms. Both sides of every rule below
+            // are favoured too.
+            Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+                    Label {
+                        text: Tr.t("Keywords");
+                        font-size: 13.5px;
+                        font-weight: 700;
+                    }
+                    Label {
+                        text: Tr.t("Names and terms Dicte should listen out for, such as people, products or jargon. Words in the rules below count too.");
+                        font-size: 12px;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        if Tr.rtl: Button {
+                            text: Tr.t("Add");
+                            primary: true;
+                            height: 38px;
+                            clicked => { root.submit-keyword(); }
+                        }
+                        LineEdit {
+                            placeholder-text: Tr.t("For example: Kubernetes");
+                            horizontal-alignment: Tr.rtl ? right : left;
+                            text <=> root.new-keyword;
+                            accepted => { root.submit-keyword(); }
+                        }
+                        if !Tr.rtl: Button {
+                            text: Tr.t("Add");
+                            primary: true;
+                            height: 38px;
+                            clicked => { root.submit-keyword(); }
+                        }
+                    }
+                    for word[i] in root.keywords: Rectangle {
+                        height: 34px;
+                        border-radius: 9px;
+                        background: Theme.accent-soft;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 4px;
+                            spacing: 6px;
+                            if Tr.rtl: VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    icon: Icons.trash;
+                                    hover-tint: Theme.danger;
+                                    clicked => { root.delete-keyword(i); }
+                                }
+                            }
+                            Label {
+                                text: word;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            if !Tr.rtl: VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    icon: Icons.trash;
+                                    hover-tint: Theme.danger;
+                                    clicked => { root.delete-keyword(i); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if root.rules.length == 0: VerticalLayout {
                 alignment: center;
                 vertical-stretch: 1;
@@ -728,10 +822,19 @@ export component MainWindow inherits Window {
                             }
                         }
                         Row {
+                            title: Tr.t("Keyword strength");
+                            hint: Tr.t("How strongly Dicte listens for your keywords. Too strong can turn similar-sounding words into keywords.");
+                            Segmented {
+                                options: [Tr.t("Off"), Tr.t("Gentle"), Tr.t("Normal"), Tr.t("Strong")];
+                                index <=> root.keyword-strength;
+                                picked(i) => { root.changed("keyword-strength", i); }
+                            }
+                        }
+                        Row {
                             title: Tr.t("Microphone");
                             last: true;
                             ComboBox {
-                                width: 260px;
+                                width: 300px;
                                 model: root.mics;
                                 current-index <=> root.mic-index;
                                 selected => { root.changed("mic", self.current-index); }
@@ -769,6 +872,47 @@ export component MainWindow inherits Window {
                             Toggle {
                                 on <=> root.trailing-space;
                                 toggled(v) => { root.changed("trailing-space", v ? 1 : 0); }
+                            }
+                        }
+                    }
+                }
+
+                SectionTitle {
+                    text: Tr.t("Persian writing");
+                }
+                Card {
+                    VerticalLayout {
+                        Row {
+                            title: Tr.t("Half-space in verbs");
+                            hint: Tr.t("«میرود» and «می رود» become «می‌رود». Ordinary words such as «میدان» are left alone.");
+                            Toggle {
+                                on <=> root.verb-zwnj;
+                                toggled(v) => { root.changed("verb-zwnj", v ? 1 : 0); }
+                            }
+                        }
+                        Row {
+                            title: Tr.t("Half-space before suffixes");
+                            hint: Tr.t("«کتاب ها» becomes «کتاب‌ها», «بزرگ ترین» becomes «بزرگ‌ترین».");
+                            Toggle {
+                                on <=> root.suffix-zwnj;
+                                toggled(v) => { root.changed("suffix-zwnj", v ? 1 : 0); }
+                            }
+                        }
+                        Row {
+                            title: Tr.t("Persian punctuation");
+                            hint: Tr.t("Comma, question mark and semicolon as ، ؟ ؛ in Persian sentences.");
+                            Toggle {
+                                on <=> root.persian-punctuation;
+                                toggled(v) => { root.changed("persian-punctuation", v ? 1 : 0); }
+                            }
+                        }
+                        Row {
+                            title: Tr.t("Persian digits");
+                            hint: Tr.t("Write numbers as ۱۲۳ in Persian sentences instead of 123.");
+                            last: true;
+                            Toggle {
+                                on <=> root.persian-digits;
+                                toggled(v) => { root.changed("persian-digits", v ? 1 : 0); }
                             }
                         }
                     }

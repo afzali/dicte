@@ -17,6 +17,8 @@ import kotlin.math.sqrt
 class Dictation(
     private val engine: Long,
     private val languages: String,
+    /** Words to favour, one per line. */
+    private val keywords: String,
     /** Debug builds only: a 16 kHz mono 16-bit WAV played in place of the microphone. */
     private val testWav: File?,
     private val listener: Listener,
@@ -58,7 +60,7 @@ class Dictation(
         var record: AudioRecord? = null
         var error: String? = null
         try {
-            session = Native.start(engine, languages)
+            session = Native.start(engine, languages, keywords)
             val buffer = ShortArray(RATE / 10)
             if (testWav != null) {
                 playFile(testWav, session, buffer)

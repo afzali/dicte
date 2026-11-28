@@ -15,8 +15,8 @@ object Native {
     /** Language codes of the model, comma separated. */
     external fun languages(engine: Long): String
 
-    /** Starts recognising. [languages] is comma separated; empty lets the model pick. */
-    external fun start(engine: Long, languages: String): Long
+    /** Starts recognising. [languages] is comma separated (empty lets the model pick); [keywords]: one per line. */
+    external fun start(engine: Long, languages: String, keywords: String): Long
 
     /** Feeds 16 kHz mono samples; returns events, one per line (see [Event.parse]). */
     external fun push(session: Long, samples: ShortArray, length: Int): String
@@ -27,8 +27,11 @@ object Native {
 
     external fun free(engine: Long)
 
-    /** Applies the personal dictionary; [rules] holds `spoken<TAB>written` lines. */
-    external fun applyRules(input: String, rules: String): String
+    /**
+     * Persian writing rules, then the personal dictionary. [rules] holds `spoken<TAB>written`
+     * lines; [flags]: 1 half-space in verbs, 2 before suffixes, 4 Persian punctuation, 8 Persian digits.
+     */
+    external fun process(input: String, rules: String, flags: Int): String
 }
 
 sealed class Event {

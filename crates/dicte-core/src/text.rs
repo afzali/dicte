@@ -1,13 +1,29 @@
-//! Text rules applied to recognised speech before it is typed: the personal dictionary.
+//! Text rules applied to recognised speech before it is typed: Persian writing rules and the
+//! personal dictionary.
 
-use crate::config::Replacement;
+use crate::config::{Replacement, WritingConfig};
 
-/// Folds a character for comparison: lower case, and the Arabic forms of Yeh and Kaf onto the
-/// Persian ones, so a rule typed on either keyboard layout matches what the model writes.
+/// Everything a dictated sentence goes through before it is inserted: whitespace, the Persian
+/// writing rules, then the personal dictionary (last, so what the user wrote there is kept as is).
+pub fn process(sentence: &str, writing: &WritingConfig, rules: &[Replacement]) -> String {
+    let normalized = dicte_text::normalize(&tidy(sentence), &writing.options());
+    apply_replacements(&normalized, rules)
+}
+
+/// Writes keywords the way the user typed them ("kubernetes" -> "Kubernetes"): the recogniser
+/// matches them in lower case.
+pub fn keyword_casing(text: &str, keywords: &[String]) -> String {
+    let rules: Vec<Replacement> = keywords.iter().map(|k| Replacement { from: k.clone(), to: k.clone() }).collect();
+    apply_replacements(text, &rules)
+}
+
+/// Folds a character for comparison: lower case, the Arabic forms of Yeh and Kaf onto the
+/// Persian ones, and a half-space onto a space, so a rule typed either way matches.
 fn fold(c: char) -> char {
     match c {
         'ي' | 'ى' => 'ی',
         'ك' => 'ک',
+        '\u{200c}' => ' ',
         _ => c.to_lowercase().next().unwrap_or(c),
     }
 }
@@ -84,6 +100,33 @@ mod tests {
     fn does_not_match_inside_a_persian_word() {
         let rules = [rule("کار", "شغل")];
         assert_eq!(apply_replacements("کارخانه و کار", &rules), "کارخانه و شغل");
+    }
+
+    #[test]
+    fn matches_across_half_spaces() {
+        // The rule was typed with a space; the normaliser writes a half-space.
+        let rules = [rule("می رود", "می‌رود (verb)")];
+        assert_eq!(apply_replacements("او می\u{200c}رود", &rules), "او می‌رود (verb)");
+    }
+
+    #[test]
+    fn process_normalises_then_applies_the_dictionary() {
+        let rules = [rule("کتاب‌ها", "کتب")];
+        assert_eq!(process("  این کتاب ها را میخوانم  ", &WritingConfig::default(), &rules), "این کتب را می\u{200c}خوانم");
+    }
+
+    #[test]
+    fn restores_keyword_casing() {
+        let keywords = vec!["Kubernetes".to_string(), "Dicte".to_string()];
+        assert_eq!(keyword_casing("deploy dicte on kubernetes.", &keywords), "deploy Dicte on Kubernetes.");
+    }
+
+    #[test]
+    fn collects_keywords_from_the_list_and_the_dictionary() {
+        let mut c = crate::config::Config::default();
+        c.recognition.keywords = vec!["Slint".into(), "dicte".into()];
+        c.replacements.push(rule("dick tea", "Dicte"));
+        assert_eq!(c.all_keywords(), vec!["Slint", "dicte", "dick tea"]);
     }
 
     #[test]

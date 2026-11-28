@@ -9,7 +9,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 
-use dicte_core::config::Replacement;
+use dicte_core::config::{Replacement, WritingConfig};
 use dicte_core::engine::{Engine, EngineEvent, EngineSession, ModelFile, SessionOptions};
 use dicte_core::text;
 use dicte_engine_tinyasr::TinyAsrEngine;
@@ -29,12 +29,16 @@ fn encode(events: Vec<EngineEvent>) -> String {
     events
         .iter()
         .map(|e| match e {
-            EngineEvent::Commit(t) => format!("C\t{}", clean(t)),
+            EngineEvent::Commit { text, .. } => format!("C\t{}", clean(text)),
             EngineEvent::Partial(t) => format!("P\t{}", clean(t)),
             EngineEvent::Language(code) => format!("L\t{}", clean(code)),
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn keywords(text: &str) -> Vec<String> {
+    text.lines().map(str::trim).filter(|k| !k.is_empty()).map(String::from).collect()
 }
 
 fn string(env: &mut JNIEnv, value: &JString) -> String {
@@ -100,13 +104,15 @@ pub extern "system" fn Java_io_github_afzali_dicte_Native_languages<'l>(
     to_java(&mut env, &codes)
 }
 
-/// Starts recognising. `languages` is a comma-separated list of codes; empty lets the model pick.
+/// Starts recognising. `languages` is a comma-separated list of codes (empty lets the model
+/// pick); `keywords` holds words to favour, one per line.
 #[no_mangle]
 pub extern "system" fn Java_io_github_afzali_dicte_Native_start<'l>(
     mut env: JNIEnv<'l>,
     _this: JObject<'l>,
     engine: jlong,
     languages: JString<'l>,
+    keywords: JString<'l>,
 ) -> jlong {
     if engine == 0 {
         throw(&mut env, "no speech model is loaded");
@@ -118,7 +124,8 @@ pub extern "system" fn Java_io_github_afzali_dicte_Native_start<'l>(
         // SAFETY: as in `languages`. The session borrows the engine; extending that borrow to
         // 'static is sound because Kotlin closes every session before it frees the engine.
         let engine: &'static TinyAsrEngine = unsafe { &*(engine as *const TinyAsrEngine) };
-        let inner = engine.start(&SessionOptions { languages });
+        let keywords = self::keywords(&string(env, &keywords));
+        let inner = engine.start(&SessionOptions { languages, keywords, ..Default::default() });
         Box::into_raw(Box::new(Session { inner, scratch: Vec::new(), pcm: Vec::new() })) as jlong
     })
 }
@@ -189,27 +196,36 @@ pub extern "system" fn Java_io_github_afzali_dicte_Native_free<'l>(_env: JNIEnv<
     }
 }
 
-/// Applies the personal dictionary. `rules` holds one rule per line: `spoken<TAB>written`.
+/// Prepares a dictated sentence: Persian writing rules, then the personal dictionary.
+/// `rules` holds one rule per line (`spoken<TAB>written`); `flags` turns the writing rules on:
+/// 1 half-space in verbs, 2 before suffixes, 4 Persian punctuation, 8 Persian digits.
 #[no_mangle]
-pub extern "system" fn Java_io_github_afzali_dicte_Native_applyRules<'l>(
+pub extern "system" fn Java_io_github_afzali_dicte_Native_process<'l>(
     mut env: JNIEnv<'l>,
     _this: JObject<'l>,
     input: JString<'l>,
     rules: JString<'l>,
+    flags: jint,
 ) -> jstring {
     let input = string(&mut env, &input);
     let rules = string(&mut env, &rules);
-    let out = apply_rules(&input, &rules);
+    let out = process(&input, &rules, flags);
     to_java(&mut env, &out)
 }
 
-fn apply_rules(input: &str, rules: &str) -> String {
+fn process(input: &str, rules: &str, flags: i32) -> String {
     let rules: Vec<Replacement> = rules
         .lines()
         .filter_map(|line| line.split_once('\t'))
         .map(|(from, to)| Replacement { from: from.to_string(), to: to.to_string() })
         .collect();
-    text::apply_replacements(&text::tidy(input), &rules)
+    let writing = WritingConfig {
+        verb_zwnj: flags & 1 != 0,
+        suffix_zwnj: flags & 2 != 0,
+        persian_punctuation: flags & 4 != 0,
+        persian_digits: flags & 8 != 0,
+    };
+    text::process(input, &writing, &rules)
 }
 
 #[cfg(test)]
@@ -221,13 +237,25 @@ mod tests {
         let events = vec![
             EngineEvent::Language("fa".into()),
             EngineEvent::Partial("سلام\tدنیا".into()),
-            EngineEvent::Commit("Hello\nworld.".into()),
+            EngineEvent::Commit { text: "Hello\nworld.".into(), words: Vec::new() },
         ];
         assert_eq!(encode(events), "L\tfa\nP\tسلام دنیا\nC\tHello world.");
     }
 
     #[test]
+    fn keywords_are_one_per_line() {
+        assert_eq!(keywords("Dicte\n\n  وزیرمتن \n"), vec!["Dicte".to_string(), "وزیرمتن".to_string()]);
+    }
+
+    #[test]
     fn applies_rules_from_lines() {
-        assert_eq!(apply_rules("say  hello now", "hello\tسلام\nbroken line"), "say سلام now");
+        assert_eq!(process("say  hello now", "hello\tسلام\nbroken line", 0), "say سلام now");
+    }
+
+    #[test]
+    fn flags_select_the_writing_rules() {
+        assert_eq!(process("کتاب ها", "", 0), "کتاب ها");
+        assert_eq!(process("کتاب ها", "", 2), "کتاب\u{200c}ها");
+        assert_eq!(process("ساعت 5", "", 8), "ساعت ۵");
     }
 }

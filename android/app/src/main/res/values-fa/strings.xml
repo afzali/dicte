@@ -41,6 +41,12 @@
     <string name="trailing_space">بعد از هر جمله فاصله بگذارد</string>
     <string name="keep_history">نگه داشتن تاریخچه (فقط متن، روی همین گوشی)</string>
 
+    <string name="writing_title">نگارش فارسی</string>
+    <string name="verb_zwnj">نیم‌فاصله در فعل‌ها (می‌رود)</string>
+    <string name="suffix_zwnj">نیم‌فاصله پیش از پسوندها (کتاب‌ها)</string>
+    <string name="persian_punctuation">علائم فارسی (، ؟ ؛)</string>
+    <string name="persian_digits">اعداد فارسی (۱۲۳)</string>
+
     <string name="dictionary_title">واژه‌نامه</string>
     <string name="dictionary_hint">هر وقت دیکته متن اول را بشنود، متن دوم را می‌نویسد.</string>
     <string name="rule_from">وقتی می‌گویم…</string>

@@ -32,6 +32,7 @@ pub struct Transcription<'m> {
     ctx: usize,   // frames of left context for it
     ended: bool,
     last_end: f64, // end of the last word given out (s)
+    bias: Option<alloc::sync::Arc<crate::Bias>>,
 }
 
 impl<'m> Transcription<'m> {
@@ -53,7 +54,13 @@ impl<'m> Transcription<'m> {
             vf.push(on);
         }
         let langs = allowed(m, langs);
-        Transcription { m, audio: a, vf, lang: langs[0], langs, beam: beam.max(1), open0: 0, ctx: 0, ended: true, last_end: 0.0 }
+        Transcription { m, audio: a, vf, lang: langs[0], langs, beam: beam.max(1), open0: 0, ctx: 0, ended: true, last_end: 0.0, bias: None }
+    }
+
+    /// Keywords to favour (Dicte).
+    pub fn with_bias(mut self, bias: Option<alloc::sync::Arc<crate::Bias>>) -> Self {
+        self.bias = bias;
+        self
     }
 
     /// The language's code (with several: of the last piece).
@@ -79,7 +86,7 @@ impl<'m> Transcription<'m> {
         if let Some(&(_, e)) = sp.last() {
             self.last_end = e as f64;
         }
-        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
+        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join, logp: w.lp }).collect()
     }
 }
 
@@ -140,10 +147,10 @@ impl Transcription<'_> {
             let last = !end && b >= n; // the audio ends inside the sentence
             let a = self.open0.saturating_sub(self.ctx);
             let (tk, picked, map) = match pre {
-                Some((map, (enc, te))) => (self.m.asr.search(&enc, te, self.lang, self.beam, false), Some(self.lang), map),
+                Some((map, (enc, te))) => (self.m.asr.search(&enc, te, self.lang, self.beam, false, self.bias.as_deref()), Some(self.lang), map),
                 None => {
                     let (x, map) = compress(&self.audio[a * FR as usize..b * FR as usize], &self.vf[a..b], a as i64);
-                    let (tk, picked) = self.m.full(&x, &self.langs, self.beam, false);
+                    let (tk, picked) = self.m.full(&x, &self.langs, self.beam, false, self.bias.as_deref());
                     (tk, picked, map)
                 }
             };

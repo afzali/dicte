@@ -183,6 +183,32 @@
                 android:id="@+id/keep_history"
                 style="@style/Setting"
                 android:text="@string/keep_history" />
+
+            <TextView
+                style="@style/Body"
+                android:layout_marginTop="12dp"
+                android:text="@string/writing_title"
+                android:textStyle="bold" />
+
+            <Switch
+                android:id="@+id/verb_zwnj"
+                style="@style/Setting"
+                android:text="@string/verb_zwnj" />
+
+            <Switch
+                android:id="@+id/suffix_zwnj"
+                style="@style/Setting"
+                android:text="@string/suffix_zwnj" />
+
+            <Switch
+                android:id="@+id/persian_punctuation"
+                style="@style/Setting"
+                android:text="@string/persian_punctuation" />
+
+            <Switch
+                android:id="@+id/persian_digits"
+                style="@style/Setting"
+                android:text="@string/persian_digits" />
         </LinearLayout>
 
         <!-- Dictionary -->

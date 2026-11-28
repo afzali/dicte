@@ -33,6 +33,7 @@
 #[macro_use] // vec! in every module, also without std
 extern crate alloc;
 
+mod bias;
 mod compat;
 mod fbank;
 mod kernels;
@@ -54,6 +55,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+pub use bias::Bias;
 pub use file::Transcription;
 pub use session::Session;
 pub use vad::{Vad, VadState};
@@ -83,13 +85,15 @@ fn allowed(m: &Models, langs: &[&str]) -> Vec<usize> {
 }
 
 /// A recognized word: its text (with punctuation) and times (s from the start of the audio). `join`: written without a
-/// space before it (Khmer: a word is cut into syllables, Chinese into characters, each with its own times).
+/// space before it (Khmer: a word is cut into syllables, Chinese into characters, each with its own times). `logp`:
+/// log-probability of its least certain token (Dicte), a measure of how sure the model is of the word.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {
     pub text: String,
     pub start: f32,
     pub end: f32,
     pub join: bool,
+    pub logp: f32,
 }
 
 /// What recognition reports, in order.
@@ -176,13 +180,13 @@ impl Models {
 
     /// The full-context pass in the one of `langs` the model is most sure of (mean token log-probability): (tokens,
     /// that language; None if it wrote nothing). `serial_dec`: as `model::Model::full`.
-    fn full(&self, x: &[f32], langs: &[usize], beam: usize, serial_dec: bool) -> (Vec<crate::model::Token>, Option<usize>) {
+    fn full(&self, x: &[f32], langs: &[usize], beam: usize, serial_dec: bool, bias: Option<&Bias>) -> (Vec<crate::model::Token>, Option<usize>) {
         if let [l] = langs {
-            return (self.asr.full(x, *l, beam, serial_dec), Some(*l));
+            return (self.asr.full(x, *l, beam, serial_dec, bias), Some(*l));
         }
         let mut best: Option<(f32, Vec<crate::model::Token>, usize)> = None;
         for &l in langs {
-            let t = self.asr.full(x, l, beam, serial_dec);
+            let t = self.asr.full(x, l, beam, serial_dec, bias);
             let sc = if t.is_empty() { -1e9 } else { t.iter().map(|k| k.logp).sum::<f32>() / t.len() as f32 };
             if best.as_ref().is_none_or(|b| sc > b.0) {
                 best = Some((sc, t, l));
@@ -212,10 +216,12 @@ pub struct Options {
     /// Beam width of the full-context pass (re-decodes of the open sentence); 1: greedy (fastest). Streaming text is
     /// always greedy.
     pub beam: usize,
+    /// Keywords to favour in the full-context pass (Dicte).
+    pub bias: Option<alloc::sync::Arc<Bias>>,
 }
 
 impl Default for Options {
     fn default() -> Options {
-        Options { start_lang: String::new(), clock: None, decode_rtf: 0.1, beam: DEFAULT_BEAM }
+        Options { start_lang: String::new(), clock: None, decode_rtf: 0.1, beam: DEFAULT_BEAM, bias: None }
     }
 }

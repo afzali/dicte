@@ -33,6 +33,27 @@ class Prefs(context: Context) {
         get() = store.getBoolean("trailing_space", true)
         set(value) = store.edit().putBoolean("trailing_space", value).apply()
 
+    var verbZwnj: Boolean
+        get() = store.getBoolean("verb_zwnj", true)
+        set(value) = store.edit().putBoolean("verb_zwnj", value).apply()
+
+    var suffixZwnj: Boolean
+        get() = store.getBoolean("suffix_zwnj", true)
+        set(value) = store.edit().putBoolean("suffix_zwnj", value).apply()
+
+    var persianPunctuation: Boolean
+        get() = store.getBoolean("persian_punctuation", true)
+        set(value) = store.edit().putBoolean("persian_punctuation", value).apply()
+
+    var persianDigits: Boolean
+        get() = store.getBoolean("persian_digits", false)
+        set(value) = store.edit().putBoolean("persian_digits", value).apply()
+
+    /** The writing rules as the flags [Native.process] takes. */
+    val writingFlags: Int
+        get() = (if (verbZwnj) 1 else 0) or (if (suffixZwnj) 2 else 0) or
+            (if (persianPunctuation) 4 else 0) or (if (persianDigits) 8 else 0)
+
     var keepHistory: Boolean
         get() = store.getBoolean("keep_history", true)
         set(value) = store.edit().putBoolean("keep_history", value).apply()
@@ -45,6 +66,10 @@ class Prefs(context: Context) {
             if (from.isBlank() || to.isBlank()) null else Rule(from, to)
         }.toList()
         set(value) = store.edit().putString("rules", value.joinToString("\n") { "${clean(it.from)}\t${clean(it.to)}" }).apply()
+
+    /** The dictionary's words, both sides of each rule, as keywords for the recogniser (one per line). */
+    val keywords: String
+        get() = rules.flatMap { listOf(it.from, it.to) }.distinct().joinToString("\n")
 
     val encodedRules: String
         get() = store.getString("rules", "") ?: ""

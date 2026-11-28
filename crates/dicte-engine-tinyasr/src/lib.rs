@@ -6,11 +6,12 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[cfg(feature = "download")]
 use anyhow::bail;
 use anyhow::{anyhow, Context, Result};
-use dicte_core::engine::{Engine, EngineEvent, EngineSession, ModelFile, SessionOptions};
+use dicte_core::engine::{Engine, EngineEvent, EngineSession, ModelFile, RecognizedWord, Segment, SessionOptions};
 
 pub const ENGINE_NAME: &str = "tinyasr";
 const VAD_FILE: &str = "silero_vad.onnx";
@@ -170,6 +171,31 @@ impl TinyAsrEngine {
     }
 }
 
+impl TinyAsrEngine {
+    /// The languages to recognise in. "Automatic" makes the recogniser decode in every language it
+    /// is allowed and keep the best, so it is offered one entry per language: a model that lists
+    /// a dozen regional variants of the same language (Arabic, Uzbek) would otherwise run a dozen
+    /// times slower.
+    fn langs<'a>(&'a self, options: &'a SessionOptions) -> Vec<&'a str> {
+        if options.languages.is_empty() {
+            one_per_language(&self.models.langs())
+        } else {
+            options.languages.iter().map(String::as_str).collect()
+        }
+    }
+
+    /// The keywords, ready for the beam search; None without any.
+    fn bias(&self, options: &SessionOptions) -> Option<Arc<tinyasr::Bias>> {
+        let keywords: Vec<&str> = options.keywords.iter().map(String::as_str).filter(|k| !k.trim().is_empty()).collect();
+        if keywords.is_empty() || options.keyword_weight <= 0.0 {
+            return None;
+        }
+        let bias = tinyasr::Bias::new(&self.models, &keywords, options.keyword_weight);
+        log::info!("favouring {} of {} keywords", bias.len(), keywords.len());
+        (!bias.is_empty()).then(|| Arc::new(bias))
+    }
+}
+
 impl Engine for TinyAsrEngine {
     fn name(&self) -> &str {
         ENGINE_NAME
@@ -180,17 +206,24 @@ impl Engine for TinyAsrEngine {
     }
 
     fn start<'a>(&'a self, options: &SessionOptions) -> Box<dyn EngineSession + 'a> {
-        // "Automatic" makes the recogniser decode in every language it is allowed and keep the
-        // best, so it is offered one entry per language: a model that lists a dozen regional
-        // variants of the same language (Arabic, Uzbek) would otherwise run a dozen times slower.
-        let all = self.models.langs();
-        let langs: Vec<&str> = if options.languages.is_empty() {
-            one_per_language(&all)
-        } else {
-            options.languages.iter().map(String::as_str).collect()
+        let langs = self.langs(options);
+        let opts = tinyasr::Options {
+            start_lang: options.languages.first().cloned().unwrap_or_default(),
+            bias: self.bias(options),
+            ..Default::default()
         };
-        let opts = tinyasr::Options { start_lang: options.languages.first().cloned().unwrap_or_default(), ..Default::default() };
         Box::new(Session { inner: tinyasr::Session::new(&self.models, &langs, opts) })
+    }
+
+    fn transcribe<'a>(&'a self, pcm: &[f32], options: &SessionOptions) -> Box<dyn Iterator<Item = Segment> + 'a> {
+        let langs = self.langs(options);
+        let inner = tinyasr::Transcription::new(&self.models, pcm, &langs, tinyasr::DEFAULT_BEAM).with_bias(self.bias(options));
+        Box::new(inner.filter(|words| !words.is_empty()).map(|words| Segment {
+            start: words.first().map_or(0.0, |w| w.start),
+            end: words.last().map_or(0.0, |w| w.end),
+            text: join(&words),
+            words: recognized(&words),
+        }))
     }
 }
 
@@ -225,11 +258,18 @@ fn join(words: &[tinyasr::Word]) -> String {
     out
 }
 
+fn recognized(words: &[tinyasr::Word]) -> Vec<RecognizedWord> {
+    words
+        .iter()
+        .map(|w| RecognizedWord { text: w.text.clone(), confidence: w.logp.exp(), start: w.start, end: w.end })
+        .collect()
+}
+
 fn convert(events: Vec<tinyasr::Event>) -> Vec<EngineEvent> {
     events
         .into_iter()
         .filter_map(|e| match e {
-            tinyasr::Event::Commit(words) => Some(EngineEvent::Commit(join(&words))),
+            tinyasr::Event::Commit(words) => Some(EngineEvent::Commit { text: join(&words), words: recognized(&words) }),
             tinyasr::Event::Partial { open, tail } => {
                 let all: Vec<tinyasr::Word> = open.into_iter().chain(tail).collect();
                 Some(EngineEvent::Partial(join(&all)))
@@ -255,7 +295,7 @@ mod tests {
     use super::*;
 
     fn word(text: &str, join: bool) -> tinyasr::Word {
-        tinyasr::Word { text: text.into(), start: 0.0, end: 0.0, join }
+        tinyasr::Word { text: text.into(), start: 0.0, end: 0.0, join, logp: 0.0 }
     }
 
     #[test]
@@ -269,5 +309,11 @@ mod tests {
     fn joins_words_with_spaces_unless_flagged() {
         assert_eq!(join(&[word("Hello", false), word("world.", false)]), "Hello world.");
         assert_eq!(join(&[word("你", false), word("好", true)]), "你好");
+    }
+
+    #[test]
+    fn confidence_is_the_probability() {
+        let w = tinyasr::Word { logp: (0.25f32).ln(), ..word("x", false) };
+        assert!((recognized(&[w])[0].confidence - 0.25).abs() < 1e-6);
     }
 }

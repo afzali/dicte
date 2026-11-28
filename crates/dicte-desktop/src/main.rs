@@ -43,6 +43,8 @@ struct Shared {
     pending: Mutex<Vec<String>>,
     /// Every sentence of the running dictation, for the history.
     spoken: Mutex<Vec<String>>,
+    /// The words of the running dictation the recogniser was unsure of.
+    uncertain: Mutex<Vec<String>>,
     /// The application that had the focus when the dictation began.
     target: Mutex<AppInfo>,
     language: Mutex<String>,
@@ -58,7 +60,7 @@ enum UiEvent {
     Started,
     Stopping,
     Partial(String),
-    Finished { text: String, duration_ms: u64, cancelled: bool },
+    Finished { text: String, duration_ms: u64, cancelled: bool, uncertain: Vec<String> },
     Error(String),
     ModelLoaded { models: Vec<ModelFile>, id: String, languages: Vec<String> },
     ModelMissing { models: Vec<ModelFile> },
@@ -91,6 +93,8 @@ struct UiState {
     bar_handle: Option<isize>,
     /// Where the bar's window is on screen (x, y, width, height, physical pixels).
     bar_rect: Option<(i32, i32, i32, i32)>,
+    /// Counts layout changes, so a delayed shrink that has been overtaken is dropped.
+    layout_serial: u32,
     shown_level: f32,
     rev: i32,
     error_serial: u32,
@@ -173,14 +177,27 @@ fn on_dictation_event(shared: &Shared, event: DictationEvent) {
             *shared.target.lock().unwrap() = dicte_platform::foreground_app();
             shared.pending.lock().unwrap().clear();
             shared.spoken.lock().unwrap().clear();
+            shared.uncertain.lock().unwrap().clear();
+            shared.language.lock().unwrap().clear();
             post(UiEvent::Started);
         }
         DictationEvent::Level(level) => shared.level.store(level.to_bits(), Ordering::Relaxed),
         DictationEvent::Partial(t) => post(UiEvent::Partial(t)),
         DictationEvent::Language(code) => *shared.language.lock().unwrap() = code,
-        DictationEvent::Commit(sentence) => {
+        DictationEvent::Commit { text: sentence, uncertain } => {
             let config = shared.config();
-            let sentence = text::apply_replacements(&text::tidy(&sentence), &config.replacements);
+            // Uncertain words are shown as they appear in the typed text. A keyword is not
+            // uncertain: the model alone was unsure of it, which is why it is a keyword.
+            let marks: &[char] = &['.', ',', '،', '?', '؟', '!', ':', ';', '؛', '"', '«', '»'];
+            let keywords = config.all_keywords();
+            shared.uncertain.lock().unwrap().extend(
+                uncertain
+                    .iter()
+                    .map(|w| text::process(w, &config.writing, &[]).trim_matches(marks).to_string())
+                    .filter(|w| !w.is_empty() && !keywords.iter().any(|k| k.eq_ignore_ascii_case(w))),
+            );
+            let sentence = text::process(&sentence, &config.writing, &config.replacements);
+            let sentence = text::keyword_casing(&sentence, &config.recognition.keywords);
             if sentence.is_empty() {
                 return;
             }
@@ -201,7 +218,8 @@ fn on_dictation_event(shared: &Shared, event: DictationEvent) {
             shared.dictating.store(false, Ordering::SeqCst);
             shared.level.store(0f32.to_bits(), Ordering::Relaxed);
             let text = std::mem::take(&mut *shared.spoken.lock().unwrap()).join(" ");
-            post(UiEvent::Finished { text, duration_ms, cancelled });
+            let uncertain = std::mem::take(&mut *shared.uncertain.lock().unwrap());
+            post(UiEvent::Finished { text, duration_ms, cancelled, uncertain });
         }
         DictationEvent::Error(message) => {
             shared.dictating.store(false, Ordering::SeqCst);
@@ -297,6 +315,15 @@ fn bar_position_names(i18n: &I18n) -> Vec<String> {
         .collect()
 }
 
+/// `text` cut to at most `max` characters, with "…" where it was cut.
+fn ellipsize(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
 /// The end of a long text, cut at a word, for the bar's preview.
 fn tail(text: &str, max_chars: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
@@ -364,13 +391,13 @@ impl App {
                     self.layout_bar();
                 }
             }
-            UiEvent::Finished { text, duration_ms, cancelled } => {
+            UiEvent::Finished { text, duration_ms, cancelled, uncertain } => {
                 self.bar.set_partial("".into());
                 if self.bar.get_state() != BAR_ERROR {
                     self.set_bar_state(BAR_IDLE);
                 }
                 if !cancelled && !text.trim().is_empty() && self.shared.config().history.enabled {
-                    self.add_history(text, duration_ms);
+                    self.add_history(text, duration_ms, uncertain);
                 }
                 self.refresh_status();
             }
@@ -517,9 +544,30 @@ impl App {
             _ => ax + (aw - w) / 2,
         };
         let y = if at_top { ay + margin } else { ay + ah - h - margin };
-        overlay::place(handle, x, y, w, h);
+        let serial = {
+            let mut st = self.state.borrow_mut();
+            st.layout_serial += 1;
+            st.layout_serial
+        };
+        // Growing: the window grows at once and the capsule animates inside it. Shrinking: the
+        // capsule animates first, then the window follows, so the animation is not cut off.
+        let shrinking = matches!(self.state.borrow().bar_rect, Some((_, _, cw, ch)) if w < cw || h < ch);
+        if shrinking && visible {
+            slint::Timer::single_shot(Duration::from_millis(200), move || {
+                let Some(app) = APP.with(|a| a.borrow().clone()) else { return };
+                if app.state.borrow().layout_serial == serial {
+                    overlay::place(handle, x, y, w, h);
+                    app.state.borrow_mut().bar_rect = Some((x, y, w, h));
+                }
+            });
+        } else {
+            overlay::place(handle, x, y, w, h);
+            self.state.borrow_mut().bar_rect = visible.then_some((x, y, w, h));
+        }
         overlay::set_visible(handle, visible);
-        self.state.borrow_mut().bar_rect = visible.then_some((x, y, w, h));
+        if !visible {
+            self.state.borrow_mut().bar_rect = None;
+        }
     }
 
     /// Grows the idle bar while the mouse is over it and shrinks it again when the mouse leaves.
@@ -569,7 +617,11 @@ impl App {
 
     fn apply_session_options(&self, config: &Config) {
         self.dictation.set_options(
-            SessionOptions { languages: config.recognition.languages.clone() },
+            SessionOptions {
+                languages: config.recognition.languages.clone(),
+                keywords: config.all_keywords(),
+                keyword_weight: dicte_core::engine::keyword_weight(config.recognition.keyword_strength),
+            },
             config.audio.input_device.clone(),
         );
     }
@@ -651,8 +703,14 @@ impl App {
                     meta.push(e.language.to_uppercase());
                 }
                 meta.push(format!("{} {}", (e.duration_ms as f64 / 1000.0).round() as i64, i18n.t("s")));
+                let unsure = if e.uncertain.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}: {}", i18n.t("Check"), e.uncertain.join(if i18n.rtl() { "، " } else { ", " }))
+                };
                 HistoryItem {
                     id: e.id as i32,
+                    unsure: unsure.into(),
                     day: day.to_uppercase().into(),
                     time: time.into(),
                     rtl: i18n::is_rtl_text(&e.text),
@@ -673,13 +731,20 @@ impl App {
         self.main.set_stat_streak(i18n.digits(&day_streak(&days, today).to_string()).into());
     }
 
-    fn add_history(&self, text: String, duration_ms: u64) {
+    fn add_history(&self, text: String, duration_ms: u64, uncertain: Vec<String>) {
         let Some(history) = &self.history else { return };
         let target = self.shared.target.lock().unwrap().clone();
         let config = self.shared.config();
+        // The language the recogniser reported switching to, else the one chosen in the
+        // settings, else (automatic, no switch reported) judged from the script of the text.
         let mut language = self.shared.language.lock().unwrap().clone();
         if language.is_empty() {
             language = config.recognition.languages.first().cloned().unwrap_or_default();
+        }
+        if language.is_empty() {
+            let persian = dicte_text::is_persian_text(&text);
+            let st = self.state.borrow();
+            language = st.engine_languages.iter().find(|l| (l.as_str() == "fa") == persian).cloned().unwrap_or_default();
         }
         let entry = NewEntry {
             timestamp: chrono::Utc::now().timestamp(),
@@ -689,6 +754,7 @@ impl App {
             language,
             duration_ms: duration_ms as i64,
             model: config.recognition.model,
+            uncertain,
         };
         if let Err(e) = history.add(&entry) {
             log::error!("cannot store the dictation: {e:#}");
@@ -705,6 +771,7 @@ impl App {
             .map(|r| RuleItem { from: r.from.into(), to: r.to.into() })
             .collect();
         self.main.set_rules(ModelRc::new(VecModel::from(rules)));
+        self.main.set_keywords(strings(self.shared.config().recognition.keywords));
     }
 
     /// Fills the settings page (and the bar's language chip) from the current settings.
@@ -760,15 +827,22 @@ impl App {
         m.set_rec_language_index(selected.map_or(0, |i| i as i32 + 1));
 
         let mut mics = vec![i18n.t("System default")];
-        mics.extend(st.mics.iter().cloned());
+        // Device names can be long ("Microphone Array (Intel® Smart Sound Technology for Digital
+        // Microphones)"); the list keeps them short enough to fit, the setting keeps the full name.
+        mics.extend(st.mics.iter().map(|name| ellipsize(name, 38)));
         m.set_mics(strings(mics));
         let mic = st.mics.iter().position(|n| *n == config.audio.input_device);
         m.set_mic_index(mic.map_or(0, |i| i as i32 + 1));
 
+        m.set_keyword_strength(config.recognition.keyword_strength.min(3) as i32);
         m.set_method_index(if config.output.method == InsertMethod::Type { 0 } else { 1 });
         m.set_live(config.output.live);
         m.set_trailing_space(config.output.trailing_space);
         m.set_history_enabled(config.history.enabled);
+        m.set_verb_zwnj(config.writing.verb_zwnj);
+        m.set_suffix_zwnj(config.writing.suffix_zwnj);
+        m.set_persian_punctuation(config.writing.persian_punctuation);
+        m.set_persian_digits(config.writing.persian_digits);
         drop(st);
         drop(i18n);
         self.bar.set_lang(self.bar_language_label().into());
@@ -910,6 +984,22 @@ impl App {
             "history-enabled" => {
                 self.update_config(|c| c.history.enabled = on);
             }
+            "keyword-strength" => {
+                let config = self.update_config(|c| c.recognition.keyword_strength = index.min(3) as u8);
+                self.apply_session_options(&config);
+            }
+            "verb-zwnj" => {
+                self.update_config(|c| c.writing.verb_zwnj = on);
+            }
+            "suffix-zwnj" => {
+                self.update_config(|c| c.writing.suffix_zwnj = on);
+            }
+            "persian-punctuation" => {
+                self.update_config(|c| c.writing.persian_punctuation = on);
+            }
+            "persian-digits" => {
+                self.update_config(|c| c.writing.persian_digits = on);
+            }
             other => log::warn!("unknown setting {other}"),
         }
     }
@@ -1045,16 +1135,40 @@ impl App {
         m.on_add_rule(with_app!(|app, from, to| {
             let rule = Replacement { from: from.trim().to_string(), to: to.trim().to_string() };
             if !rule.from.is_empty() && !rule.to.is_empty() {
-                app.update_config(|c| c.replacements.push(rule));
+                let config = app.update_config(|c| c.replacements.push(rule));
+                app.apply_session_options(&config);
                 app.refresh_rules();
             }
         }));
         m.on_delete_rule(with_app!(|app, index| {
-            app.update_config(|c| {
+            let config = app.update_config(|c| {
                 if (index as usize) < c.replacements.len() {
                     c.replacements.remove(index as usize);
                 }
             });
+            app.apply_session_options(&config);
+            app.refresh_rules();
+        }));
+        m.on_add_keyword(with_app!(|app, word| {
+            let word = word.trim().to_string();
+            if word.is_empty() {
+                return;
+            }
+            let config = app.update_config(|c| {
+                if !c.recognition.keywords.iter().any(|k| k.eq_ignore_ascii_case(&word)) {
+                    c.recognition.keywords.push(word);
+                }
+            });
+            app.apply_session_options(&config);
+            app.refresh_rules();
+        }));
+        m.on_delete_keyword(with_app!(|app, index| {
+            let config = app.update_config(|c| {
+                if (index as usize) < c.recognition.keywords.len() {
+                    c.recognition.keywords.remove(index as usize);
+                }
+            });
+            app.apply_session_options(&config);
             app.refresh_rules();
         }));
         m.on_export_settings(with_app!(|app| { app.export_settings() }));
@@ -1168,6 +1282,7 @@ fn main() -> anyhow::Result<()> {
         level: AtomicU32::new(0),
         pending: Mutex::new(Vec::new()),
         spoken: Mutex::new(Vec::new()),
+        uncertain: Mutex::new(Vec::new()),
         target: Mutex::new(AppInfo::default()),
         language: Mutex::new(String::new()),
     });
@@ -1201,6 +1316,7 @@ fn main() -> anyhow::Result<()> {
             search: String::new(),
             bar_handle: None,
             bar_rect: None,
+            layout_serial: 0,
             shown_level: 0.0,
             rev: 0,
             error_serial: 0,
@@ -1288,5 +1404,14 @@ mod tests {
         // Nothing yet today: the streak up to yesterday still counts.
         assert_eq!(day_streak(&[d(27), d(26)], d(28)), 2);
         assert_eq!(day_streak(&[d(25)], d(28)), 0);
+    }
+
+    #[test]
+    fn shortens_long_names() {
+        assert_eq!(ellipsize("Headset", 38), "Headset");
+        let long = "Microphone Array (Intel® Smart Sound Technology for Digital Microphones)";
+        let short = ellipsize(long, 38);
+        assert!(short.chars().count() <= 38);
+        assert!(short.starts_with("Microphone Array (Intel® Smart Sound") && short.ends_with('…'));
     }
 }

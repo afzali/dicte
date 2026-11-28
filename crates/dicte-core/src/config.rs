@@ -14,6 +14,7 @@ pub struct Config {
     pub output: OutputConfig,
     pub audio: AudioConfig,
     pub history: HistoryConfig,
+    pub writing: WritingConfig,
     /// Personal dictionary: spoken form -> written form.
     pub replacements: Vec<Replacement>,
 }
@@ -72,7 +73,7 @@ impl Default for HotkeyConfig {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RecognitionConfig {
     /// Model id (file name without extension). Empty: the first model found.
@@ -81,6 +82,33 @@ pub struct RecognitionConfig {
     pub languages: Vec<String>,
     /// Worker threads. 0: decide automatically.
     pub threads: usize,
+    /// Words and names the recogniser should favour (both sides of every dictionary rule are
+    /// favoured too).
+    pub keywords: Vec<String>,
+    /// 0 off, 1 gentle, 2 normal, 3 strong.
+    pub keyword_strength: u8,
+}
+
+impl Default for RecognitionConfig {
+    fn default() -> Self {
+        Self { model: String::new(), languages: Vec::new(), threads: 0, keywords: Vec::new(), keyword_strength: 2 }
+    }
+}
+
+impl Config {
+    /// Everything the recogniser should favour: the keyword list and both sides of every
+    /// dictionary rule, without repeats.
+    pub fn all_keywords(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let sources = self.recognition.keywords.iter().chain(self.replacements.iter().flat_map(|r| [&r.from, &r.to]));
+        for k in sources {
+            let k = k.trim();
+            if !k.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(k)) {
+                out.push(k.to_string());
+            }
+        }
+        out
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +154,43 @@ pub struct HistoryConfig {
 impl Default for HistoryConfig {
     fn default() -> Self {
         Self { enabled: true }
+    }
+}
+
+/// Persian writing rules applied to every dictated sentence (see the `dicte-text` crate).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WritingConfig {
+    /// «میرود»، «می رود» → «می‌رود».
+    pub verb_zwnj: bool,
+    /// «کتاب ها» → «کتاب‌ها».
+    pub suffix_zwnj: bool,
+    /// `,` `?` `;` → `،` `؟` `؛` in Persian sentences.
+    pub persian_punctuation: bool,
+    /// ۰-۹ instead of 0-9 in Persian sentences.
+    pub persian_digits: bool,
+}
+
+impl Default for WritingConfig {
+    fn default() -> Self {
+        let o = dicte_text::Options::default();
+        Self {
+            verb_zwnj: o.verb_zwnj,
+            suffix_zwnj: o.suffix_zwnj,
+            persian_punctuation: o.persian_punctuation,
+            persian_digits: o.persian_digits,
+        }
+    }
+}
+
+impl WritingConfig {
+    pub fn options(&self) -> dicte_text::Options {
+        dicte_text::Options {
+            verb_zwnj: self.verb_zwnj,
+            suffix_zwnj: self.suffix_zwnj,
+            persian_punctuation: self.persian_punctuation,
+            persian_digits: self.persian_digits,
+        }
     }
 }
 

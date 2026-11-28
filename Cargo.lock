@@ -1313,6 +1313,7 @@ dependencies = [
  "anyhow",
  "cpal",
  "crossbeam-channel",
+ "dicte-text",
  "log",
  "rusqlite",
  "serde",
@@ -1328,6 +1329,7 @@ dependencies = [
  "dicte-core",
  "dicte-engine-tinyasr",
  "dicte-platform",
+ "dicte-text",
  "log",
  "raw-window-handle",
  "rfd",
@@ -1359,6 +1361,10 @@ dependencies = [
  "log",
  "windows-sys 0.59.0",
 ]
+
+[[package]]
+name = "dicte-text"
+version = "0.2.0"
 
 [[package]]
 name = "dirs"

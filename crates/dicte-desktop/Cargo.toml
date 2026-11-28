@@ -14,6 +14,7 @@ path = "src/main.rs"
 dicte-core = { workspace = true, features = ["audio", "history"] }
 dicte-engine-tinyasr = { workspace = true, features = ["download"] }
 dicte-platform.workspace = true
+dicte-text.workspace = true
 anyhow.workspace = true
 log.workspace = true
 serde.workspace = true

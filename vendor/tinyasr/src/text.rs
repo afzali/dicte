@@ -8,8 +8,8 @@ use alloc::vec::Vec;
 use crate::model::{LangInfo, Token, Units};
 
 /// A word with the times (s) of its first and last token; `tw`: of its last token with a letter or digit (the model
-/// often writes trailing punctuation only once it has heard the pause after it); `lp`: log-probability of the last
-/// token; `ts`: each token's byte offset in `w` and time (for units inside a word, [`units`]); `join`: no space before
+/// often writes trailing punctuation only once it has heard the pause after it); `lp`: log-probability of its least
+/// certain token (Dicte; upstream: of the last token); `ts`: each token's byte offset in `w` and time (for units inside a word, [`units`]); `join`: no space before
 /// it (a unit inside a word).
 #[derive(Clone, Debug, Default)]
 pub struct W {
@@ -39,7 +39,7 @@ pub fn words(pieces: &[String], tk: &[Token], t0: f64) -> Vec<W> {
                 if p.chars().any(char::is_alphanumeric) {
                     last.tw = t;
                 }
-                last.lp = k.logp;
+                last.lp = last.lp.min(k.logp); // the least certain token (Dicte)
             }
             _ => out.push(W { w: p.replace('▁', ""), t, te: t, tw: t, lp: k.logp, ts: alloc::vec![(0, t)], join: false }),
         }

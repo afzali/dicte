@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/dicte-core",
+    "crates/dicte-text",
     "crates/dicte-engine-tinyasr",
     "crates/dicte-platform",
     "crates/dicte-cli",
@@ -17,6 +18,7 @@ license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 dicte-core = { path = "crates/dicte-core", default-features = false }
+dicte-text = { path = "crates/dicte-text" }
 dicte-engine-tinyasr = { path = "crates/dicte-engine-tinyasr" }
 dicte-platform = { path = "crates/dicte-platform" }
 tinyasr = { path = "vendor/tinyasr" }

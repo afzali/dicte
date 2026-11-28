@@ -101,12 +101,17 @@ export component BarWindow inherits Window {
         }
     }
 
-    // How to start, shown while the mouse is over the idle bar.
-    if root.expanded: Rectangle {
+    // How to start, shown while the mouse is over the idle bar. Always there, faded in and out.
+    hint := Rectangle {
         width: min(hint-row.preferred-width + 28px, root.width - 2 * root.pad);
         height: 34px;
         x: root.x-for(self.width);
-        y: root.bubble-y(self.height);
+        // Slides a little towards the capsule as it fades in.
+        y: root.bubble-y(self.height) + (root.expanded ? 0 : (root.at-top ? -6px : 6px));
+        opacity: root.expanded ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: 160ms; easing: ease-out; }
+        animate y { duration: 180ms; easing: ease-out; }
         border-radius: 17px;
         background: root.glass;
         border-width: 1px;
@@ -145,6 +150,7 @@ export component BarWindow inherits Window {
         x: root.x-for(self.width);
         y: root.pill-y;
         border-radius: self.height / 2;
+        animate width, height { duration: 180ms; easing: ease-out; }
         background: root.state == 4 ? #2a1418f0 : root.glass;
         border-width: 1px;
         border-color: root.state == 4 ? #f0566a80
@@ -162,7 +168,10 @@ export component BarWindow inherits Window {
         }
 
         // Idle, mouse over it: the microphone and the dictation language.
-        if root.expanded: HorizontalLayout {
+        HorizontalLayout {
+            opacity: root.expanded ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: 140ms; delay: 60ms; }
             padding-left: 12px;
             padding-right: 8px;
             spacing: 6px;
@@ -248,7 +257,7 @@ export component BarWindow inherits Window {
         }
 
         // Language chip: click to switch.
-        if (root.active || root.expanded) && root.lang != "": Rectangle {
+        if (root.active || root.expanded) && root.lang != "" && parent.width > 80px: Rectangle {
             x: parent.width - self.width - (root.active ? 9px : 4px);
             y: (parent.height - self.height) / 2;
             width: max(34px, chip-text.preferred-width + 16px);
