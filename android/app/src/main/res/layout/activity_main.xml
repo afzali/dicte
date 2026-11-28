@@ -211,6 +211,136 @@
                 android:text="@string/persian_digits" />
         </LinearLayout>
 
+        <!-- Your voice -->
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                style="@style/CardTitle"
+                android:text="@string/voice_title" />
+
+            <TextView
+                android:id="@+id/voice_status"
+                style="@style/Hint"
+                android:layout_marginTop="4dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/record_voice"
+                    style="@style/Button"
+                    android:text="@string/voice_record" />
+
+                <Button
+                    android:id="@+id/delete_voice"
+                    style="@style/Button.Quiet"
+                    android:layout_marginStart="8dp"
+                    android:text="@string/delete" />
+            </LinearLayout>
+
+            <TextView
+                style="@style/Body"
+                android:layout_marginTop="14dp"
+                android:text="@string/only_mine" />
+
+            <TextView
+                style="@style/Hint"
+                android:text="@string/only_mine_hint" />
+
+            <Spinner
+                android:id="@+id/only_mine"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_field" />
+
+            <TextView
+                style="@style/Body"
+                android:layout_marginTop="14dp"
+                android:text="@string/my_name" />
+
+            <EditText
+                android:id="@+id/my_name"
+                style="@style/Field"
+                android:layout_marginTop="6dp"
+                android:hint="@string/me"
+                android:importantForAutofill="no"
+                android:inputType="textPersonName" />
+        </LinearLayout>
+
+        <!-- Transcribe a file -->
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                style="@style/CardTitle"
+                android:text="@string/file_title" />
+
+            <TextView
+                style="@style/Hint"
+                android:layout_marginTop="4dp"
+                android:text="@string/file_hint" />
+
+            <Switch
+                android:id="@+id/file_speakers"
+                style="@style/Setting"
+                android:text="@string/file_speakers" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/choose_file"
+                    style="@style/Button"
+                    android:text="@string/file_choose" />
+
+                <Button
+                    android:id="@+id/cancel_file"
+                    style="@style/Button.Quiet"
+                    android:layout_marginStart="8dp"
+                    android:text="@android:string/cancel"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <ProgressBar
+                android:id="@+id/file_progress"
+                style="@android:style/Widget.Material.ProgressBar.Horizontal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:max="1000"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/file_status"
+                style="@style/Hint"
+                android:layout_marginTop="4dp"
+                android:visibility="gone" />
+
+            <TextView
+                style="@style/Body"
+                android:layout_marginTop="14dp"
+                android:text="@string/transcripts_title"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/transcripts_empty"
+                style="@style/Hint"
+                android:layout_marginTop="4dp"
+                android:text="@string/no_transcripts" />
+
+            <LinearLayout
+                android:id="@+id/transcripts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+
         <!-- Dictionary -->
         <LinearLayout style="@style/Card">
 

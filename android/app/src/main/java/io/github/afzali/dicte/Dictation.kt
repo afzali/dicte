@@ -19,6 +19,9 @@ class Dictation(
     private val languages: String,
     /** Words to favour, one per line. */
     private val keywords: String,
+    /** The user's voiceprint file, and 0 off, 1 normal, 2 strict: keep only the user's words. */
+    private val voiceprint: String,
+    private val strictness: Int,
     /** Debug builds only: a 16 kHz mono 16-bit WAV played in place of the microphone. */
     private val testWav: File?,
     private val listener: Listener,
@@ -60,7 +63,7 @@ class Dictation(
         var record: AudioRecord? = null
         var error: String? = null
         try {
-            session = Native.start(engine, languages, keywords)
+            session = Native.start(engine, languages, keywords, voiceprint, strictness)
             val buffer = ShortArray(RATE / 10)
             if (testWav != null) {
                 playFile(testWav, session, buffer)

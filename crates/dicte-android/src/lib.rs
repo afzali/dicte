@@ -5,16 +5,24 @@
 //!
 //! Recognition events travel back as one string, one event per line: `C<TAB>text` for a final
 //! sentence, `P<TAB>text` for text still being refined, `L<TAB>code` for a language switch.
+//!
+//! Speakers: `voiceInit` points at the speaker models; `enroll` turns a reading into the user's
+//! voiceprint; a session started with a voiceprint keeps only the user's words. Recordings are
+//! transcribed by file jobs (`fileStart` / `filePoll`) that hand back a transcript as JSON.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use dicte_core::config::{Replacement, WritingConfig};
 use dicte_core::engine::{Engine, EngineEvent, EngineSession, ModelFile, SessionOptions};
+use dicte_core::speaker::{Gate, Strictness, VoiceModel, Voiceprint};
 use dicte_core::text;
+use dicte_core::transcript::{self, Check, Layout, Line, Transcript};
 use dicte_engine_tinyasr::TinyAsrEngine;
 use jni::objects::{JObject, JShortArray, JString};
-use jni::sys::{jint, jlong, jstring};
+use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 
 struct Session {
@@ -22,19 +30,61 @@ struct Session {
     inner: Box<dyn EngineSession + 'static>,
     scratch: Vec<i16>,
     pcm: Vec<f32>,
+    /// Keeps only the user's words, when "only my voice" is on.
+    gate: Option<Gate>,
 }
 
-fn encode(events: Vec<EngineEvent>) -> String {
+fn encode(events: Vec<EngineEvent>, gate: Option<&Gate>) -> String {
     let clean = |t: &str| t.replace(['\n', '\r', '\t'], " ");
     events
-        .iter()
+        .into_iter()
         .map(|e| match e {
-            EngineEvent::Commit { text, .. } => format!("C\t{}", clean(text)),
-            EngineEvent::Partial(t) => format!("P\t{}", clean(t)),
-            EngineEvent::Language(code) => format!("L\t{}", clean(code)),
+            EngineEvent::Commit { text, words } => {
+                let text = match gate {
+                    Some(g) => dicte_core::voice::only_mine(g, text, words).0,
+                    None => text,
+                };
+                format!("C\t{}", clean(&text))
+            }
+            EngineEvent::Partial(t) => format!("P\t{}", clean(&t)),
+            EngineEvent::Language(code) => format!("L\t{}", clean(&code)),
         })
+        .filter(|line| line != "C\t")
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+// ---- speakers
+
+/// The `speaker` models folder (set by `voiceInit`) and the voice model, loaded on first need.
+static SPEAKER_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+static VOICE: Mutex<Option<Arc<VoiceModel>>> = Mutex::new(None);
+
+fn voice_model() -> Option<Arc<VoiceModel>> {
+    let mut voice = VOICE.lock().ok()?;
+    if voice.is_none() {
+        let dir = SPEAKER_DIR.lock().ok()?.clone()?;
+        match VoiceModel::load(&dir) {
+            Ok(m) => *voice = Some(Arc::new(m)),
+            Err(e) => {
+                log::error!("{e:#}");
+                return None;
+            }
+        }
+    }
+    voice.clone()
+}
+
+fn speaker_dir() -> Option<PathBuf> {
+    let dir = SPEAKER_DIR.lock().ok()?.clone()?;
+    dicte_core::speaker::find_models(&[dir.parent()?.to_path_buf()]).or(Some(dir))
+}
+
+fn load_voiceprint(path: &str) -> Option<Voiceprint> {
+    if path.is_empty() || !Path::new(path).is_file() {
+        return None;
+    }
+    Voiceprint::load(Path::new(path)).ok()
 }
 
 fn keywords(text: &str) -> Vec<String> {
@@ -113,6 +163,8 @@ pub extern "system" fn Java_io_github_afzali_dicte_Native_start<'l>(
     engine: jlong,
     languages: JString<'l>,
     keywords: JString<'l>,
+    voiceprint: JString<'l>,
+    strictness: jint,
 ) -> jlong {
     if engine == 0 {
         throw(&mut env, "no speech model is loaded");
@@ -126,7 +178,15 @@ pub extern "system" fn Java_io_github_afzali_dicte_Native_start<'l>(
         let engine: &'static TinyAsrEngine = unsafe { &*(engine as *const TinyAsrEngine) };
         let keywords = self::keywords(&string(env, &keywords));
         let inner = engine.start(&SessionOptions { languages, keywords, ..Default::default() });
-        Box::into_raw(Box::new(Session { inner, scratch: Vec::new(), pcm: Vec::new() })) as jlong
+        // Only my voice: 1 normal, 2 strict; needs the voiceprint and the speaker models.
+        let voiceprint = string(env, &voiceprint);
+        let gate = match strictness {
+            1 | 2 => load_voiceprint(&voiceprint).zip(voice_model()).map(|(print, model)| {
+                Gate::start(model, print, if strictness == 2 { Strictness::Strict } else { Strictness::Normal })
+            }),
+            _ => None,
+        };
+        Box::into_raw(Box::new(Session { inner, scratch: Vec::new(), pcm: Vec::new(), gate })) as jlong
     })
 }
 
@@ -153,7 +213,10 @@ pub extern "system" fn Java_io_github_afzali_dicte_Native_push<'l>(
         }
         session.pcm.clear();
         session.pcm.extend(session.scratch.iter().map(|&s| s as f32 / 32768.0));
-        encode(session.inner.push(&session.pcm))
+        if let Some(gate) = &session.gate {
+            gate.push(&session.pcm);
+        }
+        encode(session.inner.push(&session.pcm), session.gate.as_ref())
     });
     to_java(&mut env, &out)
 }
@@ -171,7 +234,11 @@ pub extern "system" fn Java_io_github_afzali_dicte_Native_finish<'l>(
     let out = guarded(&mut env, String::new(), |_| {
         // SAFETY: as in `push`.
         let session = unsafe { &mut *(session as *mut Session) };
-        encode(session.inner.finish())
+        if let Some(gate) = &session.gate {
+            gate.flush();
+        }
+        let events = session.inner.finish();
+        encode(events, session.gate.as_ref())
     });
     to_java(&mut env, &out)
 }
@@ -213,20 +280,318 @@ pub extern "system" fn Java_io_github_afzali_dicte_Native_process<'l>(
     to_java(&mut env, &out)
 }
 
-fn process(input: &str, rules: &str, flags: i32) -> String {
-    let rules: Vec<Replacement> = rules
+fn parse_rules(rules: &str) -> Vec<Replacement> {
+    rules
         .lines()
         .filter_map(|line| line.split_once('\t'))
         .map(|(from, to)| Replacement { from: from.to_string(), to: to.to_string() })
-        .collect();
-    let writing = WritingConfig {
+        .collect()
+}
+
+fn writing(flags: i32) -> WritingConfig {
+    WritingConfig {
         verb_zwnj: flags & 1 != 0,
         suffix_zwnj: flags & 2 != 0,
         persian_punctuation: flags & 4 != 0,
         persian_digits: flags & 8 != 0,
         suggestions: false,
+    }
+}
+
+fn process(input: &str, rules: &str, flags: i32) -> String {
+    text::process(input, &writing(flags), &parse_rules(rules))
+}
+
+/// Where the speaker models were unpacked (the folder holding `resnet34_int8.onnx`).
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_voiceInit<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, dir: JString<'l>) {
+    let dir = PathBuf::from(string(&mut env, &dir));
+    if let Ok(mut d) = SPEAKER_DIR.lock() {
+        *d = Some(dir);
+    }
+}
+
+/// Turns a reading (16 kHz mono 16-bit) into the user's voiceprint, saved at `path`. Returns
+/// `consistency<TAB>seconds of speech`; throws when there is too little speech.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_enroll<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    samples: JShortArray<'l>,
+    length: jint,
+    path: JString<'l>,
+) -> jstring {
+    let path = string(&mut env, &path);
+    let available = env.get_array_length(&samples).unwrap_or(0).max(0) as usize;
+    let n = (length.max(0) as usize).min(available);
+    let mut raw = vec![0i16; n];
+    if n > 0 && env.get_short_array_region(&samples, 0, &mut raw).is_err() {
+        throw(&mut env, "cannot read the recording");
+        return std::ptr::null_mut();
+    }
+    let result = guarded(&mut env, Err("the speaker model failed".to_string()), |_| {
+        let model = voice_model().ok_or_else(|| "the speaker recognition model could not be loaded".to_string())?;
+        let pcm: Vec<f32> = raw.iter().map(|&s| s as f32 / 32768.0).collect();
+        let e = model.enroll(&pcm).map_err(|e| format!("{e:#}"))?;
+        e.voiceprint.save(Path::new(&path)).map_err(|e| format!("{e:#}"))?;
+        Ok(format!("{:.2}\t{:.0}", e.consistency, e.speech_seconds))
+    });
+    match result {
+        Ok(out) => to_java(&mut env, &out),
+        Err(message) => {
+            throw(&mut env, &message);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+// ---- transcribing a recording
+
+enum JobState {
+    /// Seconds done, seconds in all (0 if unknown), step: 0 recognising, 1 telling speakers apart.
+    Running(f64, f64, i32),
+    Done(String),
+    Failed(String),
+}
+
+struct FileJob {
+    state: Arc<Mutex<JobState>>,
+    cancel: Arc<AtomicBool>,
+}
+
+/// What a file job needs besides the engine.
+struct FileRequest {
+    path: PathBuf,
+    title: String,
+    languages: Vec<String>,
+    keywords: Vec<String>,
+    rules: Vec<Replacement>,
+    writing: WritingConfig,
+    speakers: bool,
+    voiceprint: String,
+    me: String,
+    /// "Speaker {n}" in the interface language.
+    label: String,
+}
+
+fn run_file(engine: &TinyAsrEngine, r: &FileRequest, state: &Mutex<JobState>, cancel: &AtomicBool) -> anyhow::Result<String> {
+    use dicte_core::files;
+    let options = SessionOptions { languages: r.languages.clone(), keywords: r.keywords.clone(), ..Default::default() };
+    let segments = files::transcribe_file(engine, &r.path, &options, 1, cancel, &|done, total| {
+        if let Ok(mut s) = state.lock() {
+            *s = JobState::Running(done, total.unwrap_or(0.0), 0);
+        }
+    })?;
+    let duration = files::duration(&r.path).map(|d| d as f32).unwrap_or_else(|| segments.last().map_or(0.0, |s| s.end));
+    let found = match speaker_dir().filter(|_| r.speakers) {
+        Some(dir) => {
+            if let Ok(mut s) = state.lock() {
+                *s = JobState::Running(duration as f64, duration as f64, 1);
+            }
+            let me = load_voiceprint(&r.voiceprint).zip(voice_model());
+            let pcm = files::decode_all(&r.path, cancel)?;
+            match dicte_core::speaker::diarize(&dir, &pcm, me.as_ref().map(|(p, m)| (m.as_ref(), p))) {
+                Ok(s) if s.count > 0 => Some(s),
+                Ok(_) => None,
+                Err(e) => {
+                    log::error!("speakers: {e:#}");
+                    None
+                }
+            }
+        }
+        None => None,
     };
-    text::process(input, &writing, &rules)
+    if cancel.load(Ordering::Relaxed) {
+        anyhow::bail!("cancelled");
+    }
+    let pieces = match &found {
+        Some(s) => files::split_by_speaker(segments, |t| s.at(t)),
+        None => segments.into_iter().map(|s| (s, None)).collect(),
+    };
+    let marks: &[char] = &['.', ',', '،', '?', '؟', '!', ':', ';', '؛', '"', '«', '»'];
+    let lines: Vec<Line> = pieces
+        .into_iter()
+        .map(|(s, speaker)| {
+            let text = text::keyword_casing(&text::process(&s.text, &r.writing, &r.rules), &r.keywords);
+            let check = s
+                .words
+                .iter()
+                .filter(|w| w.is_uncertain())
+                .map(|w| (text::process(&w.text, &r.writing, &[]).trim_matches(marks).to_string(), w.confidence))
+                .filter(|(w, _)| !w.is_empty() && !r.keywords.iter().any(|k| k.eq_ignore_ascii_case(w)))
+                .map(|(w, confidence)| Check::new(w, None, Some(confidence)))
+                .collect();
+            Line { start: s.start, end: s.end, text, speaker, check }
+        })
+        .filter(|l| !l.text.trim().is_empty())
+        .collect();
+    let mut names = Vec::new();
+    let mut me = None;
+    if let Some(s) = &found {
+        let mut n = 0;
+        for k in 0..s.count {
+            if Some(k) == s.me {
+                me = Some(k);
+                names.push(r.me.clone());
+            } else {
+                n += 1;
+                names.push(r.label.replace("{n}", &n.to_string()));
+            }
+        }
+    }
+    let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let t = Transcript {
+        title: r.title.clone(),
+        source: String::new(),
+        created,
+        duration,
+        paragraphs: transcript::paragraphs(&lines),
+        speakers: names,
+        me,
+        direction: transcript::DIRECTION_AUTO,
+    };
+    Ok(serde_json::to_string(&t)?)
+}
+
+/// Starts transcribing the audio file at `path` on its own thread; poll it with `filePoll`.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_fileStart<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    engine: jlong,
+    path: JString<'l>,
+    title: JString<'l>,
+    languages: JString<'l>,
+    keywords: JString<'l>,
+    rules: JString<'l>,
+    flags: jint,
+    speakers: jboolean,
+    voiceprint: JString<'l>,
+    me: JString<'l>,
+    label: JString<'l>,
+) -> jlong {
+    if engine == 0 {
+        throw(&mut env, "no speech model is loaded");
+        return 0;
+    }
+    let request = FileRequest {
+        path: PathBuf::from(string(&mut env, &path)),
+        title: string(&mut env, &title),
+        languages: string(&mut env, &languages).split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect(),
+        keywords: self::keywords(&string(&mut env, &keywords)),
+        rules: parse_rules(&string(&mut env, &rules)),
+        writing: writing(flags),
+        speakers: speakers != 0,
+        voiceprint: string(&mut env, &voiceprint),
+        me: string(&mut env, &me),
+        label: string(&mut env, &label),
+    };
+    // SAFETY: as in `start`; the app keeps its engine for the life of the process.
+    let engine: &'static TinyAsrEngine = unsafe { &*(engine as *const TinyAsrEngine) };
+    let state = Arc::new(Mutex::new(JobState::Running(0.0, 0.0, 0)));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (s, c) = (state.clone(), cancel.clone());
+    std::thread::spawn(move || {
+        let result = catch_unwind(AssertUnwindSafe(|| run_file(engine, &request, &s, &c)));
+        let next = match result {
+            Ok(Ok(json)) => JobState::Done(json),
+            Ok(Err(e)) => JobState::Failed(format!("{e:#}")),
+            Err(_) => JobState::Failed("transcribing failed unexpectedly".into()),
+        };
+        if let Ok(mut st) = s.lock() {
+            *st = next;
+        }
+    });
+    Box::into_raw(Box::new(FileJob { state, cancel })) as jlong
+}
+
+/// `R<TAB>done<TAB>total<TAB>step` while running, `D<TAB>json` when done, `E<TAB>message` on failure.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_filePoll<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, job: jlong) -> jstring {
+    if job == 0 {
+        return to_java(&mut env, "E\tno job");
+    }
+    // SAFETY: `job` came from `fileStart` and has not been freed.
+    let job = unsafe { &*(job as *const FileJob) };
+    let out = match &*job.state.lock().unwrap() {
+        JobState::Running(done, total, step) => format!("R\t{done}\t{total}\t{step}"),
+        JobState::Done(json) => format!("D\t{json}"),
+        JobState::Failed(m) => format!("E\t{m}"),
+    };
+    to_java(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_fileCancel<'l>(_env: JNIEnv<'l>, _this: JObject<'l>, job: jlong) {
+    if job != 0 {
+        // SAFETY: as in `filePoll`.
+        unsafe { &*(job as *const FileJob) }.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Frees a job; a job still running is cancelled and finishes on its own.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_fileFree<'l>(_env: JNIEnv<'l>, _this: JObject<'l>, job: jlong) {
+    if job != 0 {
+        // SAFETY: `job` came from `fileStart`; Kotlin never uses it again after this call.
+        let job = unsafe { Box::from_raw(job as *mut FileJob) };
+        job.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A transcript (JSON) as text. `flags`: 1 time stamps, 2 speaker names, 4 words to check,
+/// 8 Markdown, 16 Persian digits.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_writeTranscript<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    json: JString<'l>,
+    flags: jint,
+) -> jstring {
+    let json = string(&mut env, &json);
+    let out = write_transcript(&json, flags);
+    to_java(&mut env, &out)
+}
+
+/// A transcript (JSON) as a book nepi can import (nepi's backup format). `flags` as in
+/// `writeTranscript`; `generator` names the app.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_writeNepi<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    json: JString<'l>,
+    flags: jint,
+    generator: JString<'l>,
+) -> jstring {
+    let json = string(&mut env, &json);
+    let generator = string(&mut env, &generator);
+    let out = match serde_json::from_str::<Transcript>(&json) {
+        Ok(t) => t.to_nepi_json(&layout(flags), &generator),
+        Err(_) => String::new(),
+    };
+    to_java(&mut env, &out)
+}
+
+fn layout(flags: i32) -> Layout {
+    Layout {
+        timestamps: flags & 1 != 0,
+        speakers: flags & 2 != 0,
+        marks: flags & 4 != 0,
+        markdown: flags & 8 != 0,
+        persian_digits: flags & 16 != 0,
+    }
+}
+
+fn write_transcript(json: &str, flags: i32) -> String {
+    let Ok(t) = serde_json::from_str::<Transcript>(json) else { return String::new() };
+    t.write(&Layout {
+        timestamps: flags & 1 != 0,
+        speakers: flags & 2 != 0,
+        marks: flags & 4 != 0,
+        markdown: flags & 8 != 0,
+        persian_digits: flags & 16 != 0,
+    })
 }
 
 #[cfg(test)]
@@ -240,7 +605,15 @@ mod tests {
             EngineEvent::Partial("سلام\tدنیا".into()),
             EngineEvent::Commit { text: "Hello\nworld.".into(), words: Vec::new() },
         ];
-        assert_eq!(encode(events), "L\tfa\nP\tسلام دنیا\nC\tHello world.");
+        assert_eq!(encode(events, None), "L\tfa\nP\tسلام دنیا\nC\tHello world.");
+    }
+
+    #[test]
+    fn writes_a_transcript_from_json() {
+        let json = r#"{"title":"a.m4a","paragraphs":[{"start":61.0,"end":63.0,"speaker":0,"text":"سلام","check":[]}],"speakers":["من"]}"#;
+        assert_eq!(write_transcript(json, 1 | 2), "من [01:01]: سلام\n");
+        assert_eq!(write_transcript(json, 0), "سلام\n");
+        assert_eq!(write_transcript("not json", 0), "");
     }
 
     #[test]

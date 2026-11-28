@@ -6,3 +6,4 @@ local.properties
 # Produced by build-native.ps1
 app/src/main/jniLibs/
 app/src/main/assets/models/
+app/src/main/assets/speaker/

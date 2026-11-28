@@ -1,6 +1,6 @@
 // Dicte's main window: history, personal dictionary, settings, about.
 
-import { ComboBox, LineEdit, ListView, ScrollView, Palette, TextEdit } from "std-widgets.slint";
+import { ComboBox, LineEdit, ListView, ScrollView, Palette, Slider, TextEdit } from "std-widgets.slint";
 import { Theme, Tr, Icons, Icon, Label, IconButton, Button, Toggle, Segmented, Card, Row, SectionTitle } from "common.slint";
 import { BarWindow } from "bar.slint";
 
@@ -30,6 +30,13 @@ export struct TranscriptItem {
     meta: string,
 }
 
+// A word to check in the paragraph editor: what to show beside it (a suggestion or how sure the
+// recogniser was) and what to offer as its correction.
+export struct CheckItem {
+    word: string,
+    hint: string,
+    fix: string,
+}
 // A paragraph of the open transcript.
 export struct ParagraphItem {
     index: int,
@@ -42,6 +49,17 @@ export struct ParagraphItem {
     // as written, for editing
     raw: string,
     rtl: bool,
+    // being played right now
+    playing: bool,
+    // the words the recogniser was unsure of
+    checks: [CheckItem],
+}
+
+
+// A speaker chip, in reading order.
+export struct SpeakerChip {
+    index: int,
+    name: string,
 }
 
 // A dimmed window with a dialog in the middle; a click beside the dialog dismisses it.
@@ -144,9 +162,11 @@ global SpeakerColors {
 component ParagraphCard inherits Rectangle {
     in property <ParagraphItem> item;
     in property <bool> show-time;
+    in property <bool> show-play;
     callback edit();
     callback speaker-clicked();
-    background: touch.has-hover ? Theme.card-hover : transparent;
+    callback play();
+    background: root.item.playing ? Theme.accent-soft : touch.has-hover ? Theme.card-hover : transparent;
     border-radius: 10px;
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -157,9 +177,17 @@ component ParagraphCard inherits Rectangle {
         padding-left: 14px;
         padding-right: 14px;
         spacing: 4px;
-        if root.item.speaker != "" || root.show-time: HorizontalLayout {
-            spacing: 10px;
+        if root.item.speaker != "" || root.show-time || root.show-play: HorizontalLayout {
+            spacing: 8px;
+            height: 24px;
             alignment: root.item.rtl ? LayoutAlignment.end : LayoutAlignment.start;
+            if !root.item.rtl && root.show-play: IconButton {
+                width: 24px;
+                height: 24px;
+                icon: Icons.play;
+                tint: root.item.playing ? Theme.accent : Theme.muted;
+                clicked => { root.play(); }
+            }
             if root.item.rtl && root.show-time: Text {
                 text: root.item.time;
                 font-family: Theme.font;
@@ -168,6 +196,7 @@ component ParagraphCard inherits Rectangle {
                 vertical-alignment: center;
             }
             if root.item.speaker != "": Rectangle {
+                y: 1px;
                 height: 22px;
                 width: name.preferred-width + 16px;
                 border-radius: 11px;
@@ -191,6 +220,13 @@ component ParagraphCard inherits Rectangle {
                 color: Theme.muted;
                 vertical-alignment: center;
             }
+            if root.item.rtl && root.show-play: IconButton {
+                width: 24px;
+                height: 24px;
+                icon: Icons.play;
+                tint: root.item.playing ? Theme.accent : Theme.muted;
+                clicked => { root.play(); }
+            }
         }
         Text {
             text: root.item.text;
@@ -203,6 +239,118 @@ component ParagraphCard inherits Rectangle {
     }
 }
 
+// What an open transcript shows: times, speakers, words to check, and which way the text runs.
+component TranscriptFilters inherits HorizontalLayout {
+    in-out property <bool> times;
+    in-out property <bool> names;
+    in-out property <bool> marks;
+    in-out property <int> direction;
+    in property <bool> has-speakers;
+    callback option(string, int);
+    spacing: 8px;
+    alignment: Tr.rtl ? LayoutAlignment.end : LayoutAlignment.start;
+    if Tr.rtl: Segmented {
+        options: [Tr.t("Left to right"), Tr.t("Right to left"), Tr.t("Auto")];
+        index: 2 - root.direction;
+        picked(i) => {
+            root.direction = 2 - i;
+            root.option("direction", 2 - i);
+        }
+    }
+    if Tr.rtl: Chip {
+        y: 2px;
+        text: Tr.t("Words to check");
+        on <=> root.marks;
+        toggled(v) => { root.option("marks", v ? 1 : 0); }
+    }
+    if Tr.rtl && root.has-speakers: Chip {
+        y: 2px;
+        text: Tr.t("Speakers");
+        on <=> root.names;
+        toggled(v) => { root.option("names", v ? 1 : 0); }
+    }
+    Chip {
+        y: 2px;
+        text: Tr.t("Times");
+        on <=> root.times;
+        toggled(v) => { root.option("times", v ? 1 : 0); }
+    }
+    if !Tr.rtl && root.has-speakers: Chip {
+        y: 2px;
+        text: Tr.t("Speakers");
+        on <=> root.names;
+        toggled(v) => { root.option("names", v ? 1 : 0); }
+    }
+    if !Tr.rtl: Chip {
+        y: 2px;
+        text: Tr.t("Words to check");
+        on <=> root.marks;
+        toggled(v) => { root.option("marks", v ? 1 : 0); }
+    }
+    if !Tr.rtl: Segmented {
+        options: [Tr.t("Auto"), Tr.t("Right to left"), Tr.t("Left to right")];
+        index <=> root.direction;
+        picked(i) => { root.option("direction", i); }
+    }
+}
+
+// What can be done with an open transcript.
+component TranscriptActions inherits HorizontalLayout {
+    in property <bool> confirm-delete;
+    callback apply-dictionary();
+    callback copy();
+    callback save(bool);
+    callback save-nepi();
+    callback delete();
+    spacing: 8px;
+    alignment: Tr.rtl ? LayoutAlignment.end : LayoutAlignment.start;
+    if Tr.rtl: Button {
+        text: root.confirm-delete ? Tr.t("Sure?") : Tr.t("Delete");
+        danger: true;
+        clicked => { root.delete(); }
+    }
+    if Tr.rtl: Button {
+        text: Tr.t("nepi JSON");
+        clicked => { root.save-nepi(); }
+    }
+    if Tr.rtl: Button {
+        text: Tr.t("Text");
+        clicked => { root.save(false); }
+    }
+    if Tr.rtl: Button {
+        text: Tr.t("Markdown");
+        clicked => { root.save(true); }
+    }
+    if Tr.rtl: Button {
+        text: Tr.t("Copy");
+        clicked => { root.copy(); }
+    }
+    Button {
+        text: Tr.t("Apply dictionary");
+        clicked => { root.apply-dictionary(); }
+    }
+    if !Tr.rtl: Button {
+        text: Tr.t("Copy");
+        clicked => { root.copy(); }
+    }
+    if !Tr.rtl: Button {
+        text: Tr.t("Markdown");
+        clicked => { root.save(true); }
+    }
+    if !Tr.rtl: Button {
+        text: Tr.t("Text");
+        clicked => { root.save(false); }
+    }
+    if !Tr.rtl: Button {
+        text: Tr.t("nepi JSON");
+        clicked => { root.save-nepi(); }
+    }
+    if !Tr.rtl: Button {
+        text: root.confirm-delete ? Tr.t("Sure?") : Tr.t("Delete");
+        danger: true;
+        clicked => { root.delete(); }
+    }
+}
 component NavItem inherits Rectangle {
     in property <string> icon;
     in property <string> text;
@@ -445,6 +593,19 @@ export component MainWindow inherits Window {
     in property <string> tr-meta;
     in property <[ParagraphItem]> tr-paragraphs;
     in property <[string]> tr-speakers;
+    // the same, in reading order (reversed for right-to-left)
+    in property <[SpeakerChip]> tr-speaker-chips;
+    // Playing the recording
+    in property <bool> tr-has-audio;
+    in property <bool> tr-playing;
+    in property <float> tr-position;
+    in property <string> tr-clock;
+    // paragraph (-1: pause or resume)
+    callback tr-play(int);
+    callback tr-seek(float);
+    // editor text, word, correction, everywhere?, remember in the dictionary? -> the editor text
+    callback tr-fix(string, string, string, bool, bool) -> string;
+    callback tr-apply-dictionary();
     in-out property <bool> tr-times;
     in-out property <bool> tr-names;
     in-out property <bool> tr-marks;
@@ -453,6 +614,8 @@ export component MainWindow inherits Window {
     callback tr-option(string, int);
     callback tr-copy();
     callback tr-save(bool);
+    // as a book for nepi (JSON)
+    callback tr-save-nepi();
     callback tr-delete();
     callback tr-edit(int, string);
     callback tr-rename(int, string);
@@ -1596,101 +1759,75 @@ export component MainWindow inherits Window {
                     clicked => { root.page = 4; }
                 }
             }
-            // what to show, which way the text runs, and what to do with it
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
+            // what to show and which way the text runs; what to do with it
+            TranscriptFilters {
                 height: 34px;
-                Chip {
-                    y: 2px;
-                    text: Tr.t("Times");
-                    on <=> root.tr-times;
-                    toggled(v) => { root.tr-option("times", v ? 1 : 0); }
-                }
-                if root.tr-speakers.length > 0: Chip {
-                    y: 2px;
-                    text: Tr.t("Speakers");
-                    on <=> root.tr-names;
-                    toggled(v) => { root.tr-option("names", v ? 1 : 0); }
-                }
-                Chip {
-                    y: 2px;
-                    text: Tr.t("Words to check");
-                    on <=> root.tr-marks;
-                    toggled(v) => { root.tr-option("marks", v ? 1 : 0); }
-                }
-                Segmented {
-                    options: [Tr.t("Auto"), Tr.t("Right to left"), Tr.t("Left to right")];
-                    index <=> root.tr-direction;
-                    picked(i) => { root.tr-option("direction", i); }
-                }
-                Rectangle {
-                    horizontal-stretch: 1;
-                }
-                IconButton {
-                    y: 2px;
-                    icon: Icons.copy;
-                    clicked => { root.tr-copy(); }
-                }
-                Button {
-                    text: Tr.t("Markdown");
-                    clicked => { root.tr-save(true); }
-                }
-                Button {
-                    text: Tr.t("Text");
-                    clicked => { root.tr-save(false); }
-                }
-                Button {
-                    text: root.confirm-delete-transcript ? Tr.t("Sure?") : Tr.t("Delete");
-                    danger: true;
-                    clicked => {
-                        if root.confirm-delete-transcript {
-                            root.confirm-delete-transcript = false;
-                            root.tr-delete();
-                        } else {
-                            root.confirm-delete-transcript = true;
-                        }
+                times <=> root.tr-times;
+                names <=> root.tr-names;
+                marks <=> root.tr-marks;
+                direction <=> root.tr-direction;
+                has-speakers: root.tr-speakers.length > 0;
+                option(key, value) => { root.tr-option(key, value); }
+            }
+            TranscriptActions {
+                height: 34px;
+                confirm-delete: root.confirm-delete-transcript;
+                apply-dictionary => { root.tr-apply-dictionary(); }
+                copy => { root.tr-copy(); }
+                save(md) => { root.tr-save(md); }
+                save-nepi => { root.tr-save-nepi(); }
+                delete => {
+                    if root.confirm-delete-transcript {
+                        root.confirm-delete-transcript = false;
+                        root.tr-delete();
+                    } else {
+                        root.confirm-delete-transcript = true;
                     }
                 }
             }
             // the speakers: click one to name them
             if root.tr-speakers.length > 0: HorizontalLayout {
                 spacing: 6px;
-                alignment: start;
+                alignment: Tr.rtl ? LayoutAlignment.end : LayoutAlignment.start;
                 height: 26px;
-                Label {
+                if !Tr.rtl: Label {
                     text: Tr.t("Speakers:");
                     font-size: 12px;
                     color: Theme.muted;
                 }
-                for name[i] in root.tr-speakers: Rectangle {
+                for chip in root.tr-speaker-chips: Rectangle {
                     height: 24px;
                     width: speaker-label.preferred-width + 34px;
                     border-radius: 12px;
-                    background: SpeakerColors.of(i).with-alpha(speaker-touch.has-hover ? 0.32 : 0.18);
+                    background: SpeakerColors.of(chip.index).with-alpha(speaker-touch.has-hover ? 0.32 : 0.18);
                     speaker-label := Text {
-                        x: 10px;
-                        text: name;
+                        x: Tr.rtl ? 24px : 10px;
+                        text: chip.name;
                         font-family: Theme.font;
                         font-size: 12px;
                         font-weight: 700;
-                        color: SpeakerColors.of(i);
+                        color: SpeakerColors.of(chip.index);
                     }
                     Icon {
-                        x: parent.width - self.width - 8px;
+                        x: Tr.rtl ? 8px : parent.width - self.width - 8px;
                         y: (parent.height - self.height) / 2;
                         d: Icons.edit;
                         size: 12px;
-                        tint: SpeakerColors.of(i);
+                        tint: SpeakerColors.of(chip.index);
                     }
                     speaker-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
-                            root.rename-index = i;
-                            root.rename-name = name;
+                            root.rename-index = chip.index;
+                            root.rename-name = chip.name;
                             root.rename-open = true;
                         }
                     }
+                }
+                if Tr.rtl: Label {
+                    text: Tr.t("Speakers:");
+                    font-size: 12px;
+                    color: Theme.muted;
                 }
             }
             Card {
@@ -1699,6 +1836,7 @@ export component MainWindow inherits Window {
                     for p in root.tr-paragraphs: ParagraphCard {
                         item: p;
                         show-time: root.tr-times;
+                        show-play: root.tr-has-audio;
                         edit => {
                             root.para-item = p;
                             root.para-open = true;
@@ -1707,16 +1845,51 @@ export component MainWindow inherits Window {
                             root.assign-item = p;
                             root.assign-open = true;
                         }
+                        play => { root.tr-play(p.index); }
                     }
                 }
             }
+            // the recording: play, pause, seek
+            if root.tr-has-audio: HorizontalLayout {
+                spacing: 10px;
+                height: 36px;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: play-touch.has-hover ? Theme.accent.brighter(0.1) : Theme.accent;
+                    Icon {
+                        d: root.tr-playing ? Icons.pause : Icons.play;
+                        size: 20px;
+                        tint: white;
+                    }
+                    play-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.tr-play(-1); }
+                    }
+                }
+                Slider {
+                    horizontal-stretch: 1;
+                    minimum: 0;
+                    maximum: 1;
+                    value: root.tr-position;
+                    changed(v) => { root.tr-seek(v); }
+                }
+                Label {
+                    width: self.preferred-width;
+                    text: root.tr-clock;
+                    font-size: 12px;
+                    color: Theme.muted;
+                }
+            }
             Label {
-                text: Tr.t("Click a paragraph to correct it, or a speaker's name to change who said it.");
+                text: root.tr-has-audio
+                    ? Tr.t("Click a paragraph to correct it, a speaker's name to change who said it, or play to hear it.")
+                    : Tr.t("Click a paragraph to correct it, or a speaker's name to change who said it.");
                 font-size: 11.5px;
                 color: Theme.muted;
             }
-        }
-        // ------------------------------------------------------------------ About
+        }        // ------------------------------------------------------------------ About
         if root.page == 3: ScrollView {
             viewport-width: self.visible-width;
             VerticalLayout {
@@ -1870,13 +2043,30 @@ export component MainWindow inherits Window {
         width: root.width;
         height: root.height;
         title: Tr.t("Edit paragraph");
-        dialog-width: 720px;
-        dialog-height: 440px;
+        dialog-width: 760px;
+        dialog-height: 600px;
         dismiss => { root.para-open = false; }
-        Label {
-            text: root.para-item.speaker != "" ? root.para-item.speaker + "  ·  " + root.para-item.time : root.para-item.time;
-            font-size: 12px;
-            color: Theme.muted;
+        HorizontalLayout {
+            spacing: 8px;
+            height: 24px;
+            alignment: Tr.rtl ? LayoutAlignment.end : LayoutAlignment.start;
+            if root.tr-has-audio && !Tr.rtl: IconButton {
+                width: 24px;
+                height: 24px;
+                icon: Icons.play;
+                clicked => { root.tr-play(root.para-item.index); }
+            }
+            Label {
+                text: root.para-item.speaker != "" ? root.para-item.speaker + "  ·  " + root.para-item.time : root.para-item.time;
+                font-size: 12px;
+                color: Theme.muted;
+            }
+            if root.tr-has-audio && Tr.rtl: IconButton {
+                width: 24px;
+                height: 24px;
+                icon: Icons.play;
+                clicked => { root.tr-play(root.para-item.index); }
+            }
         }
         para-editor := TextEdit {
             text: root.para-item.raw;
@@ -1886,6 +2076,104 @@ export component MainWindow inherits Window {
             horizontal-alignment: root.para-item.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
             init => { self.focus(); }
         }
+        // the words the recogniser was unsure of: click one to correct it below
+        if root.tr-marks && root.para-item.checks.length > 0: Label {
+            text: Tr.t("Words to check (click one to correct it):");
+            font-size: 12px;
+            color: Theme.muted;
+        }
+        if root.tr-marks && root.para-item.checks.length > 0: ScrollView {
+            height: 34px;
+            viewport-width: max(self.visible-width, checks-row.preferred-width);
+            checks-row := HorizontalLayout {
+                spacing: 6px;
+                alignment: Tr.rtl ? LayoutAlignment.end : LayoutAlignment.start;
+                for c in root.para-item.checks: Rectangle {
+                    height: 28px;
+                    width: check-label.preferred-width + 20px;
+                    border-radius: 14px;
+                    background: check-touch.has-hover ? Theme.warn.with-alpha(0.3) : Theme.warn.with-alpha(0.16);
+                    check-label := Text {
+                        text: c.word + "  " + c.hint;
+                        font-family: Theme.font;
+                        font-size: 12.5px;
+                        color: Theme.text;
+                    }
+                    check-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            fix-from.text = c.word;
+                            fix-to.text = c.fix;
+                            fix-to.focus();
+                        }
+                    }
+                }
+            }
+        }
+        // correcting one word, here or everywhere, and remembering it
+        Label {
+            text: Tr.t("Correct a word:");
+            font-size: 12px;
+            color: Theme.muted;
+        }
+        // the word on the reading side, its correction after the arrow
+        Rectangle {
+            height: 34px;
+            fix-from := LineEdit {
+                x: Tr.rtl ? parent.width / 2 + 14px : 0;
+                width: parent.width / 2 - 14px;
+                height: parent.height;
+                placeholder-text: Tr.t("Word as written");
+                horizontal-alignment: Tr.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            }
+            Label {
+                x: parent.width / 2 - 8px;
+                width: 16px;
+                height: parent.height;
+                text: Tr.rtl ? "←" : "→";
+                horizontal-alignment: center;
+            }
+            fix-to := LineEdit {
+                x: Tr.rtl ? 0 : parent.width / 2 + 14px;
+                width: parent.width / 2 - 14px;
+                height: parent.height;
+                placeholder-text: Tr.t("Correct spelling");
+                horizontal-alignment: Tr.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            height: 34px;
+            alignment: Tr.rtl ? LayoutAlignment.end : LayoutAlignment.start;
+            if Tr.rtl: Button {
+                text: Tr.t("Everywhere");
+                clicked => { para-editor.text = root.tr-fix(para-editor.text, fix-from.text, fix-to.text, true, remember.on); }
+            }
+            if Tr.rtl: Button {
+                text: Tr.t("In this paragraph");
+                clicked => { para-editor.text = root.tr-fix(para-editor.text, fix-from.text, fix-to.text, false, remember.on); }
+            }
+            if Tr.rtl: Label {
+                text: Tr.t("Add to the dictionary");
+                font-size: 12.5px;
+            }
+            remember := Toggle {
+                y: 5px;
+                on: true;
+            }
+            if !Tr.rtl: Label {
+                text: Tr.t("Add to the dictionary");
+                font-size: 12.5px;
+            }
+            if !Tr.rtl: Button {
+                text: Tr.t("In this paragraph");
+                clicked => { para-editor.text = root.tr-fix(para-editor.text, fix-from.text, fix-to.text, false, remember.on); }
+            }
+            if !Tr.rtl: Button {
+                text: Tr.t("Everywhere");
+                clicked => { para-editor.text = root.tr-fix(para-editor.text, fix-from.text, fix-to.text, true, remember.on); }
+            }
+        }
         DialogButtons {
             ok-text: Tr.t("Save");
             ok => {
@@ -1894,8 +2182,7 @@ export component MainWindow inherits Window {
             }
             cancel => { root.para-open = false; }
         }
-    }
-    if root.rename-open: Dialog {
+    }    if root.rename-open: Dialog {
         width: root.width;
         height: root.height;
         title: Tr.t("Name this speaker");

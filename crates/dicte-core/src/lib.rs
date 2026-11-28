@@ -14,12 +14,16 @@ pub mod files;
 #[cfg(feature = "history")]
 pub mod history;
 pub mod paths;
+#[cfg(all(feature = "audio", feature = "files"))]
+pub mod player;
 pub mod resample;
 pub mod text;
 pub mod transcript;
 
 #[cfg(feature = "speaker")]
 pub use dicte_speaker as speaker;
+#[cfg(feature = "speaker")]
+pub mod voice;
 
 /// Sample rate every engine receives (mono `f32` in `[-1, 1]`).
 pub const SAMPLE_RATE: u32 = 16_000;

@@ -124,7 +124,7 @@ class DicteIme : InputMethodService(), Dictation.Listener {
         spoken.clear()
         spokenLanguage = prefs.language
         shownLevel = 0f
-        dictation = Dictation(state.handle, prefs.language, prefs.keywords, testWav(), this).also { it.start() }
+        dictation = Dictation(state.handle, prefs.language, prefs.keywords, Voice.file(this).path, prefs.onlyMine, testWav(), this).also { it.start() }
         render()
     }
 

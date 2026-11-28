@@ -27,8 +27,12 @@ is when you ask it to download another speech model.
   vocabulary. Correct a dictation in History and Dicte offers to remember the fix.
 - Transcribe audio files (MP3, M4A, WAV, FLAC, OGG and more), such as a two-hour meeting, in
   the background on several threads. Transcripts are kept in a list until you delete them; open
-  one to read it right-to-left or left-to-right, correct paragraphs, and export it as text or
-  Markdown, with or without time stamps.
+  one to read it right-to-left or left-to-right, play the recording back paragraph by paragraph,
+  correct paragraphs, and export it as text, Markdown or a JSON book for nepi (imported with
+  nepi's "import data"; times and speaker names included), with or without time stamps.
+- Correcting a transcript: the words the recogniser was unsure of are listed with a suggestion or
+  how sure it was; fix any word in one paragraph or everywhere, and add the fix to the dictionary
+  so later dictations get it right.
 - Speakers told apart in recordings ("Speaker 1", "Speaker 2"…), which you can name or correct
   afterwards. Record your voice once (about 20 seconds) and your own words are labelled with your
   name.
@@ -51,8 +55,10 @@ is when you ask it to download another speech model.
 
 ## Download
 
-Get the latest build from the [Releases page](../../releases/latest). Both include the
-English + Persian model.
+Get the latest build from the [Releases page](../../releases/latest). Both include Korsi, an
+English + Persian model fine-tuned from TinyASR's, and the speaker recognition models. Korsi is
+used unless you pick another model in Settings. On Android everything above is there too: the
+voice keyboard with "only my voice", and transcribing recordings with speakers.
 
 - **Windows:** unzip `Dicte-windows-x64.zip` anywhere and run `dicte.exe`. Nothing is installed.
 - **Android:** install `Dicte-android-preview.apk`, open Dicte and follow the set-up steps. It is

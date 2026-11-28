@@ -108,6 +108,10 @@ struct UiState {
     transcript: Option<(Option<i64>, dicte_core::transcript::Transcript)>,
     /// Show speaker names in the open transcript.
     transcript_names: bool,
+    /// The open transcript's recording, its paragraphs as shown, and the one being played.
+    player: Option<dicte_core::player::Player>,
+    paragraph_model: Option<Rc<VecModel<ParagraphItem>>>,
+    playing_paragraph: i32,
     /// The voice-embedding model, loaded on first need.
     voice_model: Option<Arc<dicte_core::speaker::VoiceModel>>,
     /// The voice recording in progress: set to stop it, and whether it was cancelled.
@@ -263,7 +267,7 @@ fn load_model(shared: Arc<Shared>, dictation: Arc<Dictation>) {
         let models = dicte_engine_tinyasr::discover(&dirs);
         let config = shared.config();
         let wanted = &config.recognition.model;
-        let Some(model) = models.iter().find(|m| &m.id == wanted).or(models.first()).cloned() else {
+        let Some(model) = models.iter().find(|m| &m.id == wanted).or(dicte_engine_tinyasr::default_model(&models)).cloned() else {
             dictation.set_engine(None);
             post(UiEvent::ModelMissing { models });
             return;
@@ -311,6 +315,8 @@ fn model_label(i18n: &I18n, id: &str, installed: bool) -> String {
     let entry = dicte_engine_tinyasr::CATALOG.iter().find(|e| e.id == id);
     let name = match entry {
         Some(e) => e.languages.iter().map(|code| i18n.t(language_name(code))).collect::<Vec<_>>().join(" + "),
+        // the fine-tuned English + Persian model
+        None if dicte_engine_tinyasr::is_korsi(id) => format!("{}  ·  {} + {}", i18n.t("Korsi"), i18n.t("English"), i18n.t("Persian")),
         None => id.to_string(),
     };
     match entry {
@@ -1408,7 +1414,7 @@ impl App {
         let config = self.shared.config();
         let dirs = paths::model_dirs();
         let models = dicte_engine_tinyasr::discover(&dirs);
-        let Some(model) = models.iter().find(|m| m.id == config.recognition.model).or(models.first()).cloned() else {
+        let Some(model) = models.iter().find(|m| m.id == config.recognition.model).or(dicte_engine_tinyasr::default_model(&models)).cloned() else {
             self.main.set_file_status(self.tr("No speech model found").into());
             return;
         };
@@ -1613,10 +1619,21 @@ impl App {
         m.on_tr_option(with_app!(|app, key, value| { app.transcript_option(&key, value) }));
         m.on_tr_copy(with_app!(|app| { app.copy_transcript() }));
         m.on_tr_save(with_app!(|app, markdown| { app.save_transcript(markdown) }));
+        m.on_tr_save_nepi(with_app!(|app| { app.save_transcript_nepi() }));
         m.on_tr_delete(with_app!(|app| { app.delete_open_transcript() }));
         m.on_tr_edit(with_app!(|app, index, text| { app.edit_paragraph(index as usize, text.to_string()) }));
         m.on_tr_rename(with_app!(|app, index, name| { app.rename_speaker(index as usize, name.to_string()) }));
         m.on_tr_assign(with_app!(|app, paragraph, speaker| { app.assign_speaker(paragraph as usize, speaker) }));
+        m.on_tr_play(with_app!(|app, index| { app.play_paragraph(index) }));
+        m.on_tr_seek(with_app!(|app, fraction| { app.seek_player(fraction) }));
+        m.on_tr_apply_dictionary(with_app!(|app| { app.apply_dictionary() }));
+        {
+            let weak = weak.clone();
+            m.on_tr_fix(move |text, from, to, everywhere, remember| {
+                let Some(app) = weak.upgrade() else { return text };
+                app.fix_word(text.to_string(), from.to_string(), to.to_string(), everywhere, remember).into()
+            });
+        }
         m.on_record_voice(with_app!(|app| { app.record_voice() }));
         m.on_delete_voice(with_app!(|app| { app.delete_voice() }));
         m.on_my_name_edited(with_app!(|app, name| {
@@ -1683,6 +1700,15 @@ impl App {
             app.bar.set_level(shown);
         });
         self._timers.borrow_mut().push(meter);
+        // the transcript player's seek bar and current paragraph
+        let player = slint::Timer::default();
+        let weak = Rc::downgrade(self);
+        player.start(slint::TimerMode::Repeated, Duration::from_millis(200), move || {
+            if let Some(app) = weak.upgrade() {
+                app.tick_player();
+            }
+        });
+        self._timers.borrow_mut().push(player);
     }
 }
 
@@ -1775,6 +1801,9 @@ fn main() -> anyhow::Result<()> {
             file_started: None,
             transcript: None,
             transcript_names: true,
+            player: None,
+            paragraph_model: None,
+            playing_paragraph: -1,
             voice_model: None,
             enroll: None,
             speaker_downloading: false,

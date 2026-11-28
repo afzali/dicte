@@ -39,6 +39,17 @@ pub const CATALOG: &[CatalogEntry] = &[
     CatalogEntry { id: "uz", languages: &["uz"], size_bytes: 34_192_850 },
 ];
 
+/// The model to use when none was chosen (or the chosen one is gone): Korsi, the English +
+/// Persian model fine-tuned for Dicte, when it is there; otherwise the first one.
+pub fn default_model(models: &[ModelFile]) -> Option<&ModelFile> {
+    models.iter().find(|m| is_korsi(&m.id)).or(models.first())
+}
+
+/// Korsi: the fine-tuned English + Persian model (`en-fa-korsi-v4` and later versions).
+pub fn is_korsi(id: &str) -> bool {
+    id.contains("korsi")
+}
+
 /// Where catalog models are downloaded from.
 pub const MODEL_BASE_URL: &str = "https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/";
 

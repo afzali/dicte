@@ -6,8 +6,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.View
@@ -19,7 +25,9 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.Switch
+import android.widget.ProgressBar
 import android.widget.TextView
+import java.io.File
 import java.util.Locale
 
 /** Set-up steps, settings, the personal dictionary and the history, on one scrolling page. */
@@ -94,15 +102,233 @@ class MainActivity : Activity() {
             }
         }
 
+        // ---- your voice
+        findViewById<Button>(R.id.record_voice).setOnClickListener {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            } else {
+                Voice.record(this) { showVoice() }
+            }
+        }
+        findViewById<Button>(R.id.delete_voice).setOnClickListener {
+            Voice.delete(this)
+            showVoice()
+        }
+        val onlyMine = findViewById<Spinner>(R.id.only_mine)
+        onlyMine.adapter = ArrayAdapter(
+            this, R.layout.spinner_item,
+            listOf(getString(R.string.off), getString(R.string.normal), getString(R.string.strict)),
+        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        onlyMine.setSelection(prefs.onlyMine.coerceIn(0, 2))
+        onlyMine.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (position == prefs.onlyMine) return
+                prefs.onlyMine = position
+                // Needs the user's voice: offer to record it straight away.
+                if (position > 0 && !Voice.recorded(this@MainActivity)) findViewById<Button>(R.id.record_voice).performClick()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        findViewById<EditText>(R.id.my_name).apply {
+            setText(prefs.myName)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    prefs.myName = s?.toString()?.trim().orEmpty()
+                }
+            })
+        }
+
+        // ---- transcribing a file
+        bindSwitch(R.id.file_speakers, prefs.fileSpeakers) { prefs.fileSpeakers = it }
+        findViewById<Button>(R.id.choose_file).setOnClickListener {
+            val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/mp4", "video/webm", "application/ogg"))
+            }
+            startActivityForResult(pick, PICK_AUDIO)
+        }
+        findViewById<Button>(R.id.cancel_file).setOnClickListener {
+            if (FileJob.handle != 0L) Native.fileCancel(FileJob.handle)
+        }
+
         Engine.observe(onEngine)
         Engine.ensureLoaded(this)
         showRules()
+    }
+
+    private val poller = Handler(Looper.getMainLooper())
+    private val poll = object : Runnable {
+        override fun run() {
+            if (pollFile()) poller.postDelayed(this, 400)
+        }
+    }
+
+    override fun onPause() {
+        poller.removeCallbacks(poll)
+        super.onPause()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (requestCode == PICK_AUDIO && resultCode == RESULT_OK && uri != null) startFile(uri)
+    }
+
+    // ---- your voice
+
+    private fun showVoice() {
+        val recorded = Voice.recorded(this)
+        findViewById<TextView>(R.id.voice_status).text = if (recorded) {
+            getString(R.string.voice_recorded_on, DateUtils.formatDateTime(this, Voice.file(this).lastModified(), DateUtils.FORMAT_SHOW_DATE))
+        } else {
+            getString(R.string.voice_not_recorded)
+        }
+        findViewById<Button>(R.id.record_voice).setText(if (recorded) R.string.voice_record_again else R.string.voice_record)
+        findViewById<View>(R.id.delete_voice).visibility = if (recorded) View.VISIBLE else View.GONE
+    }
+
+    // ---- transcribing a file
+
+    private val persianDigits get() = prefs.persianDigits || resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+
+    /** "Speaker {n}" for the native side, with the number in the interface's digits. */
+    private fun speakerTemplate() = getString(R.string.tr_speaker_template)
+
+    private fun startFile(uri: Uri) {
+        val state = Engine.state as? Engine.State.Ready ?: return
+        if (FileJob.handle != 0L) return
+        var name = "recording"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) name = c.getString(0) ?: name
+        }
+        // Native code reads real files: copy the recording into the cache, keeping its extension
+        // (it tells the decoder the format).
+        // Keep the right to read the recording later, to play it back with its transcript.
+        val source = runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            uri.toString()
+        }.getOrDefault("")
+        val ext = name.substringAfterLast('.', "m4a").lowercase(Locale.ROOT).take(5)
+        val copy = File(cacheDir, "recording.$ext")
+        showFile(true, getString(R.string.file_copying), 0)
+        Thread {
+            val ok = runCatching {
+                contentResolver.openInputStream(uri)!!.use { input -> copy.outputStream().use { input.copyTo(it) } }
+            }.isSuccess
+            runOnUiThread {
+                if (!ok) {
+                    showFile(false, getString(R.string.file_failed, name), 0)
+                    return@runOnUiThread
+                }
+                val me = prefs.myName.ifBlank { getString(R.string.me) }
+                FileJob.title = name
+                FileJob.path = copy
+                FileJob.source = source
+                FileJob.handle = Native.fileStart(
+                    state.handle, copy.absolutePath, name, prefs.language, prefs.keywords, prefs.encodedRules,
+                    prefs.writingFlags, prefs.fileSpeakers, Voice.file(this).path, me, speakerTemplate(),
+                )
+                poller.post(poll)
+            }
+        }.start()
+    }
+
+    /** Checks the running job; returns whether to keep polling. */
+    private fun pollFile(): Boolean {
+        val job = FileJob.handle
+        if (job == 0L) return false
+        val state = Native.filePoll(job)
+        val parts = state.split('\t', limit = 4)
+        when (parts[0]) {
+            "R" -> {
+                val done = parts.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+                val total = parts.getOrNull(2)?.toDoubleOrNull() ?: 0.0
+                val text = if (parts.getOrNull(3) == "1") getString(R.string.file_speakers_step)
+                else if (total > 0) getString(R.string.file_progress, (done * 100 / total).toInt(), Transcripts.clock(total, persianDigits))
+                else getString(R.string.file_working)
+                showFile(true, text, if (total > 0) (done * 1000 / total).toInt() else 0)
+                return true
+            }
+            "D" -> {
+                // Speaker numbers in the interface's digits.
+                val json = org.json.JSONObject(state.substringAfter('\t'))
+                if (persianDigits) json.optJSONArray("speakers")?.let { names ->
+                    for (i in 0 until names.length()) names.put(i, names.getString(i).map { if (it in '0'..'9') '۰' + (it - '0') else it }.joinToString(""))
+                }
+                json.put("source", FileJob.source)
+                val id = Transcripts.add(this, json.toString())
+                finishJob()
+                showFile(false, "", 0)
+                showTranscripts()
+                startActivity(Intent(this, TranscriptActivity::class.java).putExtra(TranscriptActivity.EXTRA_ID, id))
+            }
+            else -> {
+                val message = parts.getOrNull(1).orEmpty()
+                finishJob()
+                showFile(false, if (message == "cancelled") getString(R.string.file_cancelled) else getString(R.string.file_failed, message), 0)
+            }
+        }
+        return false
+    }
+
+    private fun finishJob() {
+        Native.fileFree(FileJob.handle)
+        FileJob.handle = 0L
+        FileJob.path?.delete()
+        FileJob.path = null
+    }
+
+    private fun showFile(running: Boolean, status: String, progress: Int) {
+        findViewById<View>(R.id.choose_file).isEnabled = !running
+        findViewById<View>(R.id.cancel_file).visibility = if (running) View.VISIBLE else View.GONE
+        findViewById<ProgressBar>(R.id.file_progress).apply {
+            visibility = if (running) View.VISIBLE else View.GONE
+            this.progress = progress
+        }
+        findViewById<TextView>(R.id.file_status).apply {
+            text = status
+            visibility = if (status.isEmpty()) View.GONE else View.VISIBLE
+        }
+    }
+
+    private fun showTranscripts() {
+        val list = findViewById<LinearLayout>(R.id.transcripts)
+        list.removeAllViews()
+        val all = Transcripts.list(this)
+        findViewById<View>(R.id.transcripts_empty).visibility = if (all.isEmpty()) View.VISIBLE else View.GONE
+        for ((id, t) in all) {
+            val row = LayoutInflater.from(this).inflate(R.layout.item_transcript, list, false)
+            row.findViewById<TextView>(R.id.title).text = t.optString("title")
+            val meta = mutableListOf(
+                DateUtils.getRelativeDateTimeString(this, t.optLong("created") * 1000, DateUtils.MINUTE_IN_MILLIS, DateUtils.WEEK_IN_MILLIS, 0).toString(),
+                Transcripts.clock(t.optDouble("duration", 0.0), persianDigits),
+                getString(R.string.tr_words, Transcripts.words(t)),
+            )
+            val speakers = t.optJSONArray("speakers")?.length() ?: 0
+            if (speakers > 0) meta += getString(R.string.tr_speaker_count, speakers)
+            row.findViewById<TextView>(R.id.meta).text = meta.joinToString("  ·  ")
+            row.setOnClickListener {
+                startActivity(Intent(this, TranscriptActivity::class.java).putExtra(TranscriptActivity.EXTRA_ID, id))
+            }
+            row.findViewById<View>(R.id.delete).setOnClickListener {
+                Transcripts.delete(this, id)
+                showTranscripts()
+            }
+            list.addView(row)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         showSteps()
         showHistory()
+        showVoice()
+        showTranscripts()
+        if (FileJob.handle != 0L) poller.post(poll)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -120,6 +346,10 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         showSteps()
+    }
+
+    companion object {
+        private const val PICK_AUDIO = 7
     }
 
     // ---- set-up steps

@@ -63,7 +63,7 @@ fn transcribe(args: &[String], dirs: &[std::path::PathBuf], models: &[dicte_core
     let workers: usize = args.get(1).and_then(|w| w.parse().ok()).unwrap_or(2);
     let flag = |f: &str| args.iter().any(|a| a == f);
     let languages: Vec<String> = args.iter().skip(1).filter(|a| a.len() <= 3 && !a.starts_with('-') && a.parse::<usize>().is_err()).cloned().collect();
-    let model = models.first().ok_or_else(|| anyhow::anyhow!("no model found"))?;
+    let model = dicte_engine_tinyasr::default_model(&models).ok_or_else(|| anyhow::anyhow!("no model found"))?;
     // one thread per worker: the workers are the parallelism
     let engine = TinyAsrEngine::load(model, dirs, 1)?;
     let options = SessionOptions { languages, ..Default::default() };
@@ -96,7 +96,7 @@ fn transcribe(args: &[String], dirs: &[std::path::PathBuf], models: &[dicte_core
             end: s.end,
             text: s.text.clone(),
             speaker: *speaker,
-            check: s.words.iter().filter(|w| w.is_uncertain()).map(|w| (w.text.clone(), None)).collect(),
+            check: s.words.iter().filter(|w| w.is_uncertain()).map(|w| dicte_core::transcript::Check::new(w.text.clone(), None, Some(w.confidence))).collect(),
         })
         .collect();
     let t = Transcript { title: path.clone(), paragraphs: paragraphs(&lines), speakers: names, ..Default::default() };
@@ -119,7 +119,7 @@ fn only_me(args: &[String], dirs: &[std::path::PathBuf], models: &[dicte_core::e
     let voice = std::sync::Arc::new(VoiceModel::load(&dir)?);
     let enrolled = voice.enroll(&read_wav(reading)?)?;
     eprintln!("[voice: {:.0} s of speech, consistency {:.2}]", enrolled.speech_seconds, enrolled.consistency);
-    let model = models.first().ok_or_else(|| anyhow::anyhow!("no model found"))?;
+    let model = dicte_engine_tinyasr::default_model(&models).ok_or_else(|| anyhow::anyhow!("no model found"))?;
     let engine = TinyAsrEngine::load(model, dirs, 0)?;
     let mut session = engine.start(&SessionOptions { languages, ..Default::default() });
     let gate = Gate::start(voice, enrolled.voiceprint, strictness);
@@ -189,7 +189,7 @@ fn main() -> Result<()> {
     let Some(input) = args.first() else {
         bail!("usage: dicte-cli <file.wav> | --mic | --models  [language ...]");
     };
-    let Some(model) = models.first() else {
+    let Some(model) = dicte_engine_tinyasr::default_model(&models) else {
         bail!("no model found; searched {dirs:?}");
     };
     let t = Instant::now();

@@ -2,13 +2,16 @@
 #
 #   .\build-native.ps1                # arm64 phones and the x86_64 emulator
 #   .\build-native.ps1 -Abis arm64-v8a
+#   .\build-native.ps1 -Model en-fa     # pack another speech model
 #
 # Needs: the Android NDK (through Android Studio's SDK manager) and the Rust targets
 #   rustup target add aarch64-linux-android x86_64-linux-android
 
 param(
     [string[]]$Abis = @('arm64-v8a', 'x86_64'),
-    [int]$Api = 26
+    [int]$Api = 26,
+    # The speech model packed into the app: Korsi, the English + Persian model fine-tuned for Dicte.
+    [string]$Model = 'en-fa-korsi-v4'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,7 +46,17 @@ foreach ($abi in $Abis) {
 # The models travel inside the app so it works offline from the first launch.
 $assets = "$PSScriptRoot\app\src\main\assets\models"
 New-Item -ItemType Directory -Force $assets | Out-Null
-$models = Get-ChildItem "$root\models" -File | Where-Object { $_.Name -match '\.tzf(\.gz)?$|^silero_vad\.onnx(\.gz)?$' }
-if (-not $models) { throw "No models in $root\models; see models\README.md" }
+# One speech model ($Model) and the voice detector; a model packed by an earlier build goes.
+$models = Get-ChildItem "$root\models" -File | Where-Object { $_.Name -match "^$([regex]::Escape($Model))\.tzf(\.gz)?$|^silero_vad\.onnx(\.gz)?$" }
+if (-not ($models | Where-Object { $_.Name -like "$Model.tzf*" })) { throw "$Model.tzf(.gz) is not in $root\models; see models\README.md" }
+Get-ChildItem $assets -File | Where-Object { $_.Name -match '\.tzf(\.gz)?$' -and $_.Name -notlike "$Model.tzf*" } | Remove-Item -Force
 $models | Copy-Item -Destination $assets -Force
+
+# The speaker models (voice recording, "only my voice", speaker labels), if present.
+$speaker = "$root\models\speaker"
+if (Test-Path $speaker) {
+    $out = "$PSScriptRoot\app\src\main\assets\speaker"
+    New-Item -ItemType Directory -Force $out | Out-Null
+    Get-ChildItem $speaker -File | Copy-Item -Destination $out -Force
+}
 Write-Host "Done: $($Abis -join ', '); models: $($models.Name -join ', ')"

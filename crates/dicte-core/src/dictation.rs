@@ -7,7 +7,7 @@ use std::time::Instant;
 use crossbeam_channel::{select, unbounded, Receiver, Sender};
 
 use crate::audio::Capture;
-use crate::engine::{Engine, EngineEvent, RecognizedWord, SessionOptions};
+use crate::engine::{Engine, EngineEvent, SessionOptions};
 
 /// What the worker reports to the host application. Called on the worker thread.
 #[derive(Clone, Debug, PartialEq)]
@@ -158,6 +158,8 @@ fn worker(rx: Receiver<Command>, on_event: impl Fn(DictationEvent)) {
 }
 
 #[cfg(feature = "speaker")]
+use crate::voice::only_mine;
+#[cfg(feature = "speaker")]
 use dicte_speaker::Gate;
 
 /// Stands in for the voice filter when it is not compiled in.
@@ -168,26 +170,11 @@ struct Gate;
 impl Gate {
     fn push(&self, _: &[f32]) {}
     fn flush(&self) {}
-    fn keep(&self, words: &[(f32, f32)], _: std::time::Duration) -> Vec<bool> {
-        vec![true; words.len()]
-    }
 }
 
-/// The part of a sentence the user said, by voice: other people's words are left out. With all
-/// words kept the text stays as recognised; otherwise it is rebuilt from the kept words.
-fn only_mine(gate: &Gate, text: String, words: Vec<RecognizedWord>) -> (String, Vec<RecognizedWord>) {
-    if words.is_empty() {
-        return (text, words);
-    }
-    let spans: Vec<(f32, f32)> = words.iter().map(|w| (w.start, w.end)).collect();
-    let keep = gate.keep(&spans, std::time::Duration::from_millis(1500));
-    if keep.iter().all(|k| *k) {
-        return (text, words);
-    }
-    let kept: Vec<RecognizedWord> = words.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(w, _)| w).collect();
-    log::info!("voice filter: left out {} of {} words", keep.len() - kept.len(), keep.len());
-    let text = kept.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
-    (text, kept)
+#[cfg(not(feature = "speaker"))]
+fn only_mine(_: &Gate, text: String, words: Vec<crate::engine::RecognizedWord>) -> (String, Vec<crate::engine::RecognizedWord>) {
+    (text, words)
 }
 
 /// One dictation, from `Start` to `Stop`/`Cancel`. Commands that must wait until it is over are

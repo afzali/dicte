@@ -58,6 +58,34 @@ class Prefs(context: Context) {
         get() = store.getBoolean("keep_history", true)
         set(value) = store.edit().putBoolean("keep_history", value).apply()
 
+    /** While dictating, keep only the words in the user's voice: 0 off, 1 normal, 2 strict. */
+    var onlyMine: Int
+        get() = store.getInt("only_mine", 0)
+        set(value) = store.edit().putInt("only_mine", value).apply()
+
+    /** The user's name in transcripts; empty: "Me". */
+    var myName: String
+        get() = store.getString("my_name", "") ?: ""
+        set(value) = store.edit().putString("my_name", value).apply()
+
+    /** Tell the speakers of a recording apart. */
+    var fileSpeakers: Boolean
+        get() = store.getBoolean("file_speakers", true)
+        set(value) = store.edit().putBoolean("file_speakers", value).apply()
+
+    /** What an open transcript shows. */
+    var showTimes: Boolean
+        get() = store.getBoolean("show_times", true)
+        set(value) = store.edit().putBoolean("show_times", value).apply()
+
+    var showNames: Boolean
+        get() = store.getBoolean("show_names", true)
+        set(value) = store.edit().putBoolean("show_names", value).apply()
+
+    var showMarks: Boolean
+        get() = store.getBoolean("show_marks", false)
+        set(value) = store.edit().putBoolean("show_marks", value).apply()
+
     /** Stored as the same `spoken<TAB>written` lines the native side reads. */
     var rules: List<Rule>
         get() = encodedRules.lineSequence().mapNotNull { line ->

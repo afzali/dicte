@@ -13,7 +13,7 @@ polyvoice = { version = "1.0.0", default-features = false, features = ["pipeline
 ureq = { version = "2.10", optional = true }
 
 [dev-dependencies]
-symphonia = { version = "0.5", default-features = false, features = ["flac"] }
+symphonia = { version = "0.5", default-features = false, features = ["flac", "wav", "pcm"] }
 
 [features]
 # Fetching the speaker models over HTTPS, only when the user asks for them.

@@ -77,12 +77,24 @@ object Engine {
                 }
             }
         }
+        // The speaker models (voice recording, "only my voice", speaker labels).
+        val speaker = File(context.filesDir, "speaker").apply { mkdirs() }
+        for (name in context.assets.list("speaker").orEmpty()) {
+            val target = File(speaker, name)
+            if (!fresh || !target.isFile) {
+                context.assets.open("speaker/$name").use { input -> target.outputStream().use { input.copyTo(it) } }
+            }
+        }
+        Native.voiceInit(speaker.absolutePath)
         stamp.writeText(installed)
         // Models the user removed from the APK in a later version should not linger.
         dir.listFiles().orEmpty().filter { it.name !in names && it != stamp }.forEach { it.delete() }
         val wanted = Prefs(context).model
         val models = dir.listFiles().orEmpty().filter { it.name.endsWith(".tzf") || it.name.endsWith(".tzf.gz") }
-        return models.firstOrNull { it.name.startsWith("$wanted.") } ?: models.minByOrNull { it.name }
+        // the chosen model, else Korsi (the English + Persian model fine-tuned for Dicte), else any
+        return models.firstOrNull { wanted.isNotEmpty() && it.name.startsWith("$wanted.") }
+            ?: models.firstOrNull { "korsi" in it.name }
+            ?: models.minByOrNull { it.name }
             ?: throw IllegalStateException("no speech model inside the app")
     }
 }

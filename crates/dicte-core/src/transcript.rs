@@ -11,7 +11,72 @@ pub struct Line {
     pub end: f32,
     pub text: String,
     pub speaker: Option<u32>,
-    pub check: Vec<(String, Option<String>)>,
+    pub check: Vec<Check>,
+}
+
+/// A word the recogniser was unsure of: a suggested spelling from the user's vocabulary, and how
+/// sure the recogniser was (0..1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "CheckRepr")]
+pub struct Check {
+    pub word: String,
+    pub suggestion: Option<String>,
+    pub confidence: Option<f32>,
+}
+
+impl Check {
+    pub fn new(word: impl Into<String>, suggestion: Option<String>, confidence: Option<f32>) -> Check {
+        Check { word: word.into(), suggestion, confidence }
+    }
+}
+
+/// Transcripts saved by 0.4.0 stored `[word, suggestion]` pairs.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CheckRepr {
+    Pair(String, Option<String>),
+    Full {
+        word: String,
+        #[serde(default)]
+        suggestion: Option<String>,
+        #[serde(default)]
+        confidence: Option<f32>,
+    },
+}
+
+impl From<CheckRepr> for Check {
+    fn from(r: CheckRepr) -> Check {
+        match r {
+            CheckRepr::Pair(word, suggestion) => Check { word, suggestion, confidence: None },
+            CheckRepr::Full { word, suggestion, confidence } => Check { word, suggestion, confidence },
+        }
+    }
+}
+
+/// Replaces whole-word occurrences of `from` with `to` (case-sensitive; a half-space counts as
+/// part of a word). Returns the new text and how many were replaced.
+pub fn replace_word(text: &str, from: &str, to: &str) -> (String, usize) {
+    if from.is_empty() {
+        return (text.to_string(), 0);
+    }
+    let is_letter = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '\u{200c}');
+    let mut out = String::with_capacity(text.len());
+    let mut count = 0;
+    let mut rest = 0;
+    for (pos, _) in text.match_indices(from) {
+        if pos < rest {
+            continue;
+        }
+        if is_letter(text[..pos].chars().next_back()) || is_letter(text[pos + from.len()..].chars().next()) {
+            continue;
+        }
+        out.push_str(&text[rest..pos]);
+        out.push_str(to);
+        rest = pos + from.len();
+        count += 1;
+    }
+    out.push_str(&text[rest..]);
+    (out, count)
 }
 
 /// A paragraph of a transcript.
@@ -26,7 +91,7 @@ pub struct Paragraph {
     pub text: String,
     /// Words the recogniser was unsure of, in order, with a suggested spelling.
     #[serde(default)]
-    pub check: Vec<(String, Option<String>)>,
+    pub check: Vec<Check>,
 }
 
 /// How paragraphs are lined up on screen.
@@ -109,10 +174,10 @@ pub fn time_label(seconds: f32, persian_digits: bool) -> String {
 
 /// Marks the words to check in a paragraph: «خوم» → «خوم (خون؟)», or «خوم (؟)» without a
 /// suggestion.
-pub fn mark(text: &str, check: &[(String, Option<String>)], markdown: bool) -> String {
+pub fn mark(text: &str, check: &[Check], markdown: bool) -> String {
     let mut text = text.to_string();
     let mut from = 0usize;
-    for (word, suggestion) in check {
+    for Check { word, suggestion, .. } in check {
         // the next whole-word occurrence (the words come in sentence order)
         let is_letter = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '\u{200c}');
         let found = text[from..].match_indices(word.as_str()).map(|(p, _)| p + from).find(|&p| {
@@ -170,6 +235,124 @@ impl Transcript {
         }
         out.trim_end().to_string() + "\n"
     }
+
+    /// The transcript as a book for nepi: its backup format (`meta` + `data`) with one book,
+    /// which nepi's "import data" adds to the library without touching anything else.
+    ///
+    /// * Each paragraph is `<p class="nepi-paragraph" data-speaker="…">`, like nepi's own
+    ///   audio import.
+    /// * With time stamps, the text sits in `<span data-audio="start-end" data-audio-at="۰:۱۲">`,
+    ///   the markup nepi uses for time labels and playing a recording back.
+    /// * With speaker names, the name also opens the paragraph in bold.
+    /// * `data.dicteTranscript` carries the whole transcript (speakers, paragraph times) for a
+    ///   nepi that wants more; nepi ignores what it does not know.
+    ///
+    /// `generator` names the app (e.g. "Dicte 0.4.1").
+    pub fn to_nepi_json(&self, layout: &Layout, generator: &str) -> String {
+        use serde_json::json;
+        let created = iso_time(self.created);
+        let book_id = "dicte-book";
+        let speakers = layout.speakers && !self.speakers.is_empty();
+        let paragraphs: Vec<serde_json::Value> = self
+            .paragraphs
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let text = if layout.marks { mark(&p.text, &p.check, false) } else { p.text.clone() };
+                let mut inner = escape_html(&text);
+                if layout.timestamps {
+                    inner = format!(
+                        "<span data-audio=\"{:.1}-{:.1}\" data-audio-at=\"{}\">{inner}</span>",
+                        p.start,
+                        p.end.max(p.start),
+                        nepi_clock(p.start)
+                    );
+                }
+                let name = self.speaker_name(p.speaker);
+                if speakers && !name.is_empty() {
+                    inner = format!("<strong class=\"nepi-speaker\">{}:</strong> {inner}", escape_html(name));
+                }
+                let speaker_attr = if name.is_empty() {
+                    String::new()
+                } else {
+                    format!(" data-speaker=\"{}\" data-speaker-index=\"{}\"", escape_html(name), p.speaker.unwrap_or(0))
+                };
+                json!({
+                    "id": format!("dicte-p{}", i + 1),
+                    "book_id": book_id,
+                    "toc_id": null,
+                    "content": format!("<p class=\"nepi-paragraph\"{speaker_attr}>{inner}</p>"),
+                    // text keys (not numbers) mark the file as current, so nepi stores the text as is
+                    "sort_order": format!("{:08}", i + 1),
+                    "is_reader_added": 0,
+                    "created_at": created,
+                })
+            })
+            .collect();
+        let title = std::path::Path::new(&self.title).file_stem().map_or(self.title.clone(), |s| s.to_string_lossy().to_string());
+        let mut description = format!("{generator} · {}", time_label(self.duration, false));
+        if !self.speakers.is_empty() {
+            description.push_str(&format!(" · {}", self.speakers.join("، ")));
+        }
+        let count = paragraphs.len();
+        let file = json!({
+            "meta": {
+                "exportDate": created,
+                "appVersion": generator,
+                "generator": generator,
+                "records": { "books": 1, "tocs": 0, "paragraphs": count, "tags": 1, "bookTags": 1 },
+            },
+            "data": {
+                "books": [{
+                    "id": book_id,
+                    "title": title,
+                    "author": "",
+                    "description": description,
+                    "is_reference": 0,
+                    "kind": "book",
+                    "folder_id": null,
+                    "created_at": created,
+                    "updated_at": created,
+                }],
+                "tocs": [],
+                "paragraphs": paragraphs,
+                "tags": [{ "id": "dicte-tag", "name": "دیکته" }],
+                "bookTags": [{ "id": "dicte-book-tag", "book_id": book_id, "tag_id": "dicte-tag" }],
+                "dicteTranscript": self,
+            },
+        });
+        serde_json::to_string_pretty(&file).unwrap_or_default()
+    }
+}
+
+/// `&`, `<`, `>` and `"` as HTML entities.
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// nepi's time label: "۱۲:۳۴" (minutes without a leading zero), Persian digits.
+fn nepi_clock(seconds: f32) -> String {
+    let s = seconds.max(0.0) as u64;
+    let (h, m, sec) = (s / 3600, s / 60 % 60, s % 60);
+    let label = if h > 0 { format!("{h}:{m:02}:{sec:02}") } else { format!("{m}:{sec:02}") };
+    label.chars().map(|c| c.to_digit(10).map_or(c, |d| char::from_u32('۰' as u32 + d).unwrap_or(c))).collect()
+}
+
+/// Seconds since the Unix epoch as an ISO 8601 UTC time ("2026-11-28T14:19:05.000Z").
+fn iso_time(seconds: i64) -> String {
+    let days = seconds.div_euclid(86_400);
+    let rest = seconds.rem_euclid(86_400);
+    // civil date from days since 1970-01-01 (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000Z", rest / 3600, rest / 60 % 60, rest % 60)
 }
 
 #[cfg(test)]
@@ -216,7 +399,7 @@ mod tests {
 
     #[test]
     fn words_to_check_are_marked() {
-        let check = vec![("خوم".into(), Some("خون".into())), ("دکتر".into(), None)];
+        let check = vec![Check::new("خوم", Some("خون".into()), Some(0.2)), Check::new("دکتر", None, None)];
         assert_eq!(mark("فشار خوم بالاست و دکتر آمد.", &check, false), "فشار خوم (خون؟) بالاست و دکتر (؟) آمد.");
         assert_eq!(mark("فشار خوم بالاست و دکتر آمد.", &check, true), "فشار خوم *(خون؟)* بالاست و دکتر *(؟)* آمد.");
         let t = Transcript {
@@ -229,14 +412,63 @@ mod tests {
     #[test]
     fn marks_the_whole_word_in_order() {
         // not inside "there"
-        assert_eq!(mark("there is the cat and the dog", &[("the".into(), None)], false), "there is the (?) cat and the dog");
+        assert_eq!(mark("there is the cat and the dog", &[Check::new("the", None, None)], false), "there is the (?) cat and the dog");
+    }
+
+    #[test]
+    fn writes_a_book_nepi_can_import() {
+        let t = Transcript {
+            title: "جلسه.m4a".into(),
+            created: 1_795_860_000,
+            duration: 75.0,
+            paragraphs: vec![
+                Paragraph { start: 0.0, end: 4.2, speaker: Some(0), text: "سلام <دوستان> & همه".into(), check: vec![] },
+                Paragraph { start: 61.0, end: 63.5, speaker: Some(1), text: "خوش آمدید".into(), check: vec![] },
+            ],
+            speakers: vec!["من".into(), "سارا".into()],
+            me: Some(0),
+            ..Default::default()
+        };
+        let full = Layout { timestamps: true, speakers: true, marks: false, markdown: false, persian_digits: false };
+        let v: serde_json::Value = serde_json::from_str(&t.to_nepi_json(&full, "Dicte test")).unwrap();
+        assert_eq!(v["meta"]["records"]["paragraphs"], 2);
+        assert_eq!(v["data"]["books"][0]["title"], "جلسه");
+        assert_eq!(v["data"]["books"][0]["created_at"], "2026-11-28T10:00:00.000Z");
+        assert_eq!(
+            v["data"]["paragraphs"][0]["content"],
+            "<p class=\"nepi-paragraph\" data-speaker=\"من\" data-speaker-index=\"0\"><strong class=\"nepi-speaker\">من:</strong> \
+             <span data-audio=\"0.0-4.2\" data-audio-at=\"۰:۰۰\">سلام &lt;دوستان&gt; &amp; همه</span></p>"
+        );
+        assert_eq!(v["data"]["paragraphs"][1]["content"].as_str().unwrap().contains("data-audio-at=\"۱:۰۱\""), true);
+        assert_eq!(v["data"]["paragraphs"][1]["sort_order"], "00000002");
+        assert_eq!(v["data"]["dicteTranscript"]["speakers"][1], "سارا");
+        // plain: no times, no visible names, the speaker still in an attribute
+        let plain = Layout { timestamps: false, speakers: false, ..full };
+        let v: serde_json::Value = serde_json::from_str(&t.to_nepi_json(&plain, "Dicte")).unwrap();
+        assert_eq!(v["data"]["paragraphs"][1]["content"], "<p class=\"nepi-paragraph\" data-speaker=\"سارا\" data-speaker-index=\"1\">خوش آمدید</p>");
+    }
+
+    #[test]
+    fn replaces_whole_words_only() {
+        assert_eq!(replace_word("the cat, the other cat", "cat", "dog"), ("the dog, the other dog".to_string(), 2));
+        assert_eq!(replace_word("there the", "the", "a"), ("there a".to_string(), 1));
+        assert_eq!(replace_word("می‌رود رود", "رود", "رودخانه"), ("می‌رود رودخانه".to_string(), 1));
+        assert_eq!(replace_word("abc", "", "x"), ("abc".to_string(), 0));
+    }
+
+    #[test]
+    fn reads_checks_saved_by_older_versions() {
+        let p: Paragraph = serde_json::from_str(r#"{"start":0,"end":1,"text":"x","check":[["x",null],["y","z"]]}"#).unwrap();
+        assert_eq!(p.check, vec![Check::new("x", None, None), Check::new("y", Some("z".into()), None)]);
+        let back: Paragraph = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
     }
 
     #[test]
     fn round_trips_through_json() {
         let t = Transcript {
             title: "a.mp3".into(),
-            paragraphs: vec![Paragraph { start: 1.0, end: 2.0, speaker: Some(0), text: "hi".into(), check: vec![("hi".into(), None)] }],
+            paragraphs: vec![Paragraph { start: 1.0, end: 2.0, speaker: Some(0), text: "hi".into(), check: vec![Check::new("hi", None, Some(0.3))] }],
             speakers: vec!["Me".into()],
             me: Some(0),
             ..Default::default()
