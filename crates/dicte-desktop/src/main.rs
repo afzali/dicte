@@ -89,6 +89,8 @@ struct UiState {
     model_rows: Vec<(String, bool)>,
     /// The model being downloaded, if any.
     downloading: Option<String>,
+    /// Corrections waiting to be offered as dictionary rules.
+    suggestions: Vec<(String, String)>,
     search: String,
     bar_handle: Option<isize>,
     /// Where the bar's window is on screen (x, y, width, height, physical pixels).
@@ -722,6 +724,23 @@ impl App {
             })
             .collect();
         self.main.set_history(ModelRc::new(VecModel::from(items)));
+        // Words often marked uncertain, offered as keywords.
+        let config = self.shared.config();
+        let known = config.all_keywords();
+        let suggested: Vec<String> = history
+            .uncertain_counts()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(w, n)| {
+                *n >= 2
+                    && w.chars().count() >= 3
+                    && !known.iter().any(|k| k.eq_ignore_ascii_case(w))
+                    && !config.learning.dismissed_keywords.iter().any(|k| k.eq_ignore_ascii_case(w))
+            })
+            .map(|(w, _)| w)
+            .take(8)
+            .collect();
+        self.main.set_keyword_suggestions(strings(suggested));
         let (_, words, ms) = history.totals().unwrap_or_default();
         let wpm = if ms > 0 { (words as f64 / (ms as f64 / 60_000.0)).round() as i64 } else { 0 };
         let days: Vec<chrono::NaiveDate> =
@@ -760,6 +779,73 @@ impl App {
             log::error!("cannot store the dictation: {e:#}");
         }
         self.refresh_history();
+    }
+
+    /// Shows the first correction waiting to be offered as a dictionary rule, or hides the offer.
+    fn show_suggestion(&self) {
+        let first = self.state.borrow().suggestions.first().cloned();
+        let (from, to) = first.unwrap_or_default();
+        self.main.set_suggestion_from(from.into());
+        self.main.set_suggestion_to(to.into());
+    }
+
+    /// The user corrected a dictation: save it and offer what changed as dictionary rules.
+    fn edit_entry(&self, id: i64, text: String) {
+        let Some(history) = &self.history else { return };
+        let text = text::tidy(&text);
+        let Ok(before) = history.text(id) else { return };
+        if text.is_empty() || text == before {
+            return;
+        }
+        if let Err(e) = history.update_text(id, &text) {
+            log::error!("cannot save the correction: {e:#}");
+            return;
+        }
+        let config = self.shared.config();
+        let fresh: Vec<(String, String)> = text::corrections(&before, &text)
+            .into_iter()
+            .filter(|(from, to)| {
+                let same = |r: &Replacement| r.from.eq_ignore_ascii_case(from) && r.to == *to;
+                !config.replacements.iter().any(|r| same(r)) && !config.learning.rejected_rules.iter().any(|r| same(r))
+            })
+            .collect();
+        {
+            let mut st = self.state.borrow_mut();
+            for s in fresh {
+                if !st.suggestions.contains(&s) {
+                    st.suggestions.push(s);
+                }
+            }
+        }
+        self.show_suggestion();
+        self.refresh_history();
+    }
+
+    /// The answer to a correction offer: 0 add the rule, 1 not now, 2 never.
+    fn answer_suggestion(&self, answer: i32) {
+        let first = {
+            let mut st = self.state.borrow_mut();
+            if st.suggestions.is_empty() {
+                None
+            } else {
+                Some(st.suggestions.remove(0))
+            }
+        };
+        if let Some((from, to)) = first {
+            let rule = Replacement { from, to };
+            match answer {
+                0 => {
+                    let config = self.update_config(|c| c.replacements.push(rule));
+                    self.apply_session_options(&config);
+                    self.refresh_rules();
+                }
+                2 => {
+                    self.update_config(|c| c.learning.rejected_rules.push(rule));
+                }
+                _ => {}
+            }
+        }
+        self.show_suggestion();
     }
 
     fn refresh_rules(&self) {
@@ -1149,6 +1235,21 @@ impl App {
             app.apply_session_options(&config);
             app.refresh_rules();
         }));
+        m.on_edit_entry(with_app!(|app, id, text| { app.edit_entry(id as i64, text.to_string()) }));
+        m.on_suggestion_answer(with_app!(|app, answer| { app.answer_suggestion(answer) }));
+        m.on_keyword_suggestion(with_app!(|app, word, add| {
+            let word = word.to_string();
+            let config = app.update_config(|c| {
+                if add {
+                    c.recognition.keywords.push(word);
+                } else {
+                    c.learning.dismissed_keywords.push(word);
+                }
+            });
+            app.apply_session_options(&config);
+            app.refresh_rules();
+            app.refresh_history();
+        }));
         m.on_add_keyword(with_app!(|app, word| {
             let word = word.trim().to_string();
             if word.is_empty() {
@@ -1161,6 +1262,7 @@ impl App {
             });
             app.apply_session_options(&config);
             app.refresh_rules();
+            app.refresh_history();
         }));
         m.on_delete_keyword(with_app!(|app, index| {
             let config = app.update_config(|c| {
@@ -1313,6 +1415,7 @@ fn main() -> anyhow::Result<()> {
             shortcuts: Vec::new(),
             model_rows: Vec::new(),
             downloading: None,
+            suggestions: Vec::new(),
             search: String::new(),
             bar_handle: None,
             bar_rect: None,

@@ -108,6 +108,39 @@ impl History {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Replaces the text of a dictation (after the user corrected it). The words that were
+    /// marked uncertain and no longer appear are dropped from the mark.
+    pub fn update_text(&self, id: i64, text: &str) -> Result<()> {
+        let uncertain: String = self.db.query_row("SELECT uncertain FROM entries WHERE id = ?1", params![id], |r| r.get(0))?;
+        let kept: Vec<&str> = uncertain.split('\t').filter(|w| !w.is_empty() && text.contains(w)).collect();
+        self.db.execute("UPDATE entries SET text = ?1, uncertain = ?2 WHERE id = ?3", params![text, kept.join("\t"), id])?;
+        Ok(())
+    }
+
+    /// The text of one dictation.
+    pub fn text(&self, id: i64) -> Result<String> {
+        Ok(self.db.query_row("SELECT text FROM entries WHERE id = ?1", params![id], |r| r.get(0))?)
+    }
+
+    /// How often each uncertain word was marked across all dictations (case-insensitive), most
+    /// often first.
+    pub fn uncertain_counts(&self) -> Result<Vec<(String, usize)>> {
+        let mut stmt = self.db.prepare("SELECT uncertain FROM entries WHERE uncertain != ''")?;
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let words: String = r.get(0)?;
+            for w in words.split('\t').filter(|w| !w.is_empty()) {
+                match counts.iter_mut().find(|(k, _)| k.to_lowercase() == w.to_lowercase()) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((w.to_string(), 1)),
+                }
+            }
+        }
+        counts.sort_by(|a, b| b.1.cmp(&a.1));
+        Ok(counts)
+    }
+
     pub fn delete(&self, id: i64) -> Result<()> {
         self.db.execute("DELETE FROM entries WHERE id = ?1", params![id])?;
         Ok(())
@@ -169,6 +202,22 @@ mod tests {
         e.uncertain = vec!["dicte".into(), "now".into()];
         h.add(&e).unwrap();
         assert_eq!(h.list("", 10).unwrap()[0].uncertain, vec!["dicte", "now"]);
+    }
+
+    #[test]
+    fn edits_text_and_counts_uncertain_words() {
+        let h = History::in_memory().unwrap();
+        let mut e = entry(1, "send to Nicamura and Okonkwo", "");
+        e.uncertain = vec!["Nicamura".into(), "Okonkwo".into()];
+        let id = h.add(&e).unwrap();
+        e.timestamp = 2;
+        e.uncertain = vec!["nicamura".into()];
+        h.add(&e).unwrap();
+        assert_eq!(h.uncertain_counts().unwrap()[0], ("Nicamura".to_string(), 2));
+        h.update_text(id, "send to Nakamura and Okonkwo").unwrap();
+        assert_eq!(h.text(id).unwrap(), "send to Nakamura and Okonkwo");
+        let edited = h.list("", 10).unwrap().into_iter().find(|x| x.id == id).unwrap();
+        assert_eq!(edited.uncertain, vec!["Okonkwo"]);
     }
 
     #[test]

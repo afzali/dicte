@@ -15,6 +15,7 @@ pub struct Config {
     pub audio: AudioConfig,
     pub history: HistoryConfig,
     pub writing: WritingConfig,
+    pub learning: LearningConfig,
     /// Personal dictionary: spoken form -> written form.
     pub replacements: Vec<Replacement>,
 }
@@ -155,6 +156,16 @@ impl Default for HistoryConfig {
     fn default() -> Self {
         Self { enabled: true }
     }
+}
+
+/// What Dicte should not suggest again.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LearningConfig {
+    /// Corrections the user said "never" to: not offered as dictionary rules again.
+    pub rejected_rules: Vec<Replacement>,
+    /// Words the user dismissed as keyword suggestions.
+    pub dismissed_keywords: Vec<String>,
 }
 
 /// Persian writing rules applied to every dictated sentence (see the `dicte-text` crate).

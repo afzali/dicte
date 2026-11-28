@@ -64,6 +64,57 @@ pub fn apply_replacements(text: &str, rules: &[Replacement]) -> String {
     current.into_iter().collect()
 }
 
+/// Punctuation that does not count when comparing words.
+const EDGE_MARKS: &[char] = &['.', ',', '،', '?', '؟', '!', ':', ';', '؛', '"', '«', '»', '(', ')'];
+
+fn bare(word: &str) -> String {
+    word.trim_matches(EDGE_MARKS).chars().map(fold).collect()
+}
+
+/// What the user changed when correcting `before` into `after`, as (old words, new words) pairs
+/// worth turning into dictionary rules: a word-level diff, where each run of changed words is one
+/// pair. Pure punctuation or case changes, and long rewrites (more than 3 words on a side), are
+/// left out.
+pub fn corrections(before: &str, after: &str) -> Vec<(String, String)> {
+    let a: Vec<&str> = before.split_whitespace().collect();
+    let b: Vec<&str> = after.split_whitespace().collect();
+    let (ka, kb): (Vec<String>, Vec<String>) = (a.iter().map(|w| bare(w)).collect(), b.iter().map(|w| bare(w)).collect());
+    // longest common subsequence of the bare words
+    let mut lcs = vec![vec![0usize; kb.len() + 1]; ka.len() + 1];
+    for i in (0..ka.len()).rev() {
+        for j in (0..kb.len()).rev() {
+            lcs[i][j] = if ka[i] == kb[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+        }
+    }
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    let (mut old, mut new): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    let mut flush = |old: &mut Vec<&str>, new: &mut Vec<&str>| {
+        let strip = |ws: &[&str]| ws.join(" ").trim_matches(EDGE_MARKS).to_string();
+        let (o, n) = (strip(old), strip(new));
+        if !o.is_empty() && !n.is_empty() && old.len() <= 3 && new.len() <= 3 && bare(&o) != bare(&n) {
+            out.push((o, n));
+        }
+        old.clear();
+        new.clear();
+    };
+    while i < ka.len() || j < kb.len() {
+        if i < ka.len() && j < kb.len() && ka[i] == kb[j] {
+            flush(&mut old, &mut new);
+            i += 1;
+            j += 1;
+        } else if j < kb.len() && (i == ka.len() || lcs[i][j + 1] >= lcs[i + 1][j]) {
+            new.push(b[j]);
+            j += 1;
+        } else {
+            old.push(a[i]);
+            i += 1;
+        }
+    }
+    flush(&mut old, &mut new);
+    out
+}
+
 /// Collapses runs of whitespace and trims the ends.
 pub fn tidy(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -127,6 +178,24 @@ mod tests {
         c.recognition.keywords = vec!["Slint".into(), "dicte".into()];
         c.replacements.push(rule("dick tea", "Dicte"));
         assert_eq!(c.all_keywords(), vec!["Slint", "dicte", "dick tea"]);
+    }
+
+    #[test]
+    fn finds_the_words_the_user_corrected() {
+        assert_eq!(corrections("send it to Nicamura today.", "send it to Nakamura today."), vec![("Nicamura".to_string(), "Nakamura".to_string())]);
+        assert_eq!(
+            corrections("من در مورد فشار خوم با دکتر حرف زدم", "من در مورد فشار خون با پزشک حرف زدم"),
+            vec![("خوم".to_string(), "خون".to_string()), ("دکتر".to_string(), "پزشک".to_string())]
+        );
+        // two words become one
+        assert_eq!(corrections("deploy dick tea now", "deploy Dicte now"), vec![("dick tea".to_string(), "Dicte".to_string())]);
+    }
+
+    #[test]
+    fn ignores_punctuation_case_and_rewrites() {
+        assert!(corrections("hello world", "Hello, world!").is_empty());
+        assert!(corrections("a b", "a b c").is_empty()); // only an addition
+        assert!(corrections("one two three four five", "six seven eight nine ten").is_empty());
     }
 
     #[test]
