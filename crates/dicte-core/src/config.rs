@@ -16,6 +16,7 @@ pub struct Config {
     pub history: HistoryConfig,
     pub writing: WritingConfig,
     pub learning: LearningConfig,
+    pub files: FilesConfig,
     /// Personal dictionary: spoken form -> written form.
     pub replacements: Vec<Replacement>,
 }
@@ -144,6 +145,27 @@ impl Default for OutputConfig {
 pub struct AudioConfig {
     /// Microphone name. Empty: the system default.
     pub input_device: String,
+    /// Experimental: remove background noise (RNNoise) before recognition. Off by default: in
+    /// tests it lowered accuracy, as the model is trained on noisy audio already.
+    pub denoise: bool,
+}
+
+/// Transcribing audio files.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilesConfig {
+    /// Threads working on one file at once. 0: decide automatically.
+    pub workers: usize,
+    /// Each paragraph starts with its time.
+    pub timestamps: bool,
+    /// Point out words the recogniser was unsure of (with a suggestion where there is one).
+    pub mark_uncertain: bool,
+}
+
+impl Default for FilesConfig {
+    fn default() -> Self {
+        Self { workers: 0, timestamps: true, mark_uncertain: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

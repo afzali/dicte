@@ -18,6 +18,15 @@ is when you ask it to download another speech model.
 - Local history, grouped by day: what you said, when, and in which application, with your word
   count, words per minute and days in a row. Audio is never stored.
 - Personal dictionary: fix words the model gets wrong, expand short phrases into longer text.
+- Keywords: names and terms (Kubernetes, a colleague's name) that recognition listens out for.
+  In tests, six unusual names the model got wrong were all recognised once added as keywords.
+- Persian writing rules: half-spaces in verbs and before suffixes («می‌رود»، «کتاب‌ها») decided
+  by verb stem, so ordinary words such as «میدان» are never touched; Persian punctuation; digits
+  0-9 by default, ۰-۹ as an option.
+- Words the model was unsure of are listed under each dictation, with a suggestion from your own
+  vocabulary. Correct a dictation in History and Dicte offers to remember the fix.
+- Transcribe audio files (MP3, M4A, WAV, FLAC, OGG and more), such as a two-hour meeting, in
+  the background on several threads; text or Markdown, with or without time stamps.
 - Nine speech models covering 15 languages: pick one in Settings and it is downloaded on the
   spot. The interface is translatable too.
   English and Persian are included, with right-to-left layout.
@@ -95,7 +104,8 @@ speaking.
 
 | Path | What it is |
 |---|---|
-| `crates/dicte-core` | Engine interface, microphone capture, resampling, text rules, settings, history. No OS-specific code. |
+| `crates/dicte-core` | Engine interface, microphone capture, resampling, file transcription, settings, history. No OS-specific code. |
+| `crates/dicte-text` | Persian normalisation (half-spaces, letters, punctuation, digits) and the learned vocabulary with spelling suggestions. No dependencies; builds for WebAssembly. |
 | `crates/dicte-engine-tinyasr` | The TinyASR backend. Another local model is another crate implementing `dicte_core::engine::Engine`. |
 | `crates/dicte-platform` | Global shortcut, inserting text into the focused field, overlay window. One module per operating system. |
 | `crates/dicte-desktop` | The desktop application: Slint interface, tray icon, translations (`locales/*.toml`). |

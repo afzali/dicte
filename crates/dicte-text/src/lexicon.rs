@@ -167,6 +167,9 @@ impl Lexicon {
         if let Some(set) = self.by_length.get(&key.chars().count()) {
             candidates.extend(set);
         }
+        // Two edits turn too many short words into each other ("for" → "you", "next" → "test"):
+        // up to four letters, one edit only.
+        let max_distance = if key.chars().count() <= 4 { 1 } else { 2 };
         let mut best: Option<(i64, &Entry)> = None;
         for cand in candidates {
             if *cand == key || cand.chars().count() < 3 {
@@ -176,8 +179,8 @@ impl Lexicon {
             if own.is_some_and(|o| entry.count < o.count.saturating_mul(3)) {
                 continue;
             }
-            let distance = edit_distance(&key, cand, 2);
-            if distance > 2 {
+            let distance = edit_distance(&key, cand, max_distance);
+            if distance > max_distance {
                 continue;
             }
             let length_gap = cand.chars().count().abs_diff(key.chars().count()) as i64;
@@ -216,6 +219,16 @@ mod tests {
         // «گفتم» is far more frequent, but «گفت» is a known word of its own.
         assert_eq!(l.suggest("گفت"), None);
         assert_eq!(l.suggest("خون"), None);
+    }
+
+    #[test]
+    fn short_words_allow_one_edit_only() {
+        let mut l = Lexicon::new(1);
+        l.learn_text("you test hear خون");
+        assert_eq!(l.suggest("for"), None);
+        assert_eq!(l.suggest("next"), None);
+        assert_eq!(l.suggest("help"), None);
+        assert_eq!(l.suggest("خوم").as_deref(), Some("خون"));
     }
 
     #[test]

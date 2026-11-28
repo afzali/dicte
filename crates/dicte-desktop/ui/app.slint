@@ -273,6 +273,24 @@ export component MainWindow inherits Window {
     in-out property <bool> suffix-zwnj;
     in-out property <bool> persian-punctuation;
     in-out property <bool> persian-digits;
+    in-out property <bool> denoise;
+
+    // Transcribing a file
+    in property <string> file-name;
+    in property <string> file-info;
+    in property <[string]> worker-options;
+    in-out property <int> worker-index;
+    in-out property <bool> file-timestamps;
+    in-out property <bool> file-marks;
+    in property <bool> file-running;
+    in property <float> file-progress;
+    in property <string> file-status;
+    in property <string> file-result;
+    callback choose-file();
+    callback start-file();
+    callback cancel-file();
+    callback copy-file-result();
+    callback save-file-result(bool);
     in-out property <bool> suggestions;
     in property <string> vocabulary-note;
     callback learn-from-files();
@@ -370,6 +388,12 @@ export component MainWindow inherits Window {
                 text: Tr.t("History");
                 selected: root.page == 0;
                 clicked => { root.page = 0; }
+            }
+            NavItem {
+                icon: Icons.audio-file;
+                text: Tr.t("Transcribe a file");
+                selected: root.page == 4;
+                clicked => { root.page = 4; }
             }
             NavItem {
                 icon: Icons.book;
@@ -954,6 +978,14 @@ export component MainWindow inherits Window {
                             }
                         }
                         Row {
+                            title: Tr.t("Noise reduction (experimental)");
+                            hint: Tr.t("Removes background noise before recognition. In tests it lowered accuracy, because the model already copes with noise; try it if your room is very loud.");
+                            Toggle {
+                                on <=> root.denoise;
+                                toggled(v) => { root.changed("denoise", v ? 1 : 0); }
+                            }
+                        }
+                        Row {
                             title: Tr.t("Microphone");
                             last: true;
                             ComboBox {
@@ -1105,6 +1137,129 @@ export component MainWindow inherits Window {
             }
         }
 
+        // ------------------------------------------------------------ Transcribe a file
+        if root.page == 4: ScrollView {
+          viewport-width: self.visible-width;
+          VerticalLayout {
+            alignment: start;
+            padding: 28px;
+            spacing: 14px;
+            PageTitle {
+                title: Tr.t("Transcribe a file");
+                subtitle: Tr.t("Turn a recording (a meeting, a lecture, a voice message) into text on this computer. It runs in the background, so you can keep dictating.");
+            }
+            Card {
+                VerticalLayout {
+                    Row {
+                        title: root.file-name != "" ? root.file-name : Tr.t("No file chosen");
+                        hint: root.file-info;
+                        Button {
+                            text: Tr.t("Choose file");
+                            clicked => { root.choose-file(); }
+                        }
+                    }
+                    Row {
+                        title: Tr.t("Workers");
+                        hint: Tr.t("Parts of the file processed at the same time. More finish sooner but use more of the processor.");
+                        Segmented {
+                            options: root.worker-options;
+                            index <=> root.worker-index;
+                            picked(i) => { root.changed("file-workers", i); }
+                        }
+                    }
+                    Row {
+                        title: Tr.t("Time stamps");
+                        hint: Tr.t("Start each paragraph with its time in the recording.");
+                        Toggle {
+                            on <=> root.file-timestamps;
+                            toggled(v) => { root.changed("file-timestamps", v ? 1 : 0); }
+                        }
+                    }
+                    Row {
+                        title: Tr.t("Mark words to check");
+                        hint: Tr.t("Point out words the recogniser was unsure of, with a suggestion where there is one.");
+                        last: true;
+                        Toggle {
+                            on <=> root.file-marks;
+                            toggled(v) => { root.changed("file-marks", v ? 1 : 0); }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                height: 38px;
+                if Tr.rtl: Button {
+                    text: root.file-running ? Tr.t("Cancel") : Tr.t("Start");
+                    primary: !root.file-running;
+                    danger: root.file-running;
+                    clicked => {
+                        if root.file-running { root.cancel-file(); } else { root.start-file(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.border;
+                        Rectangle {
+                            x: Tr.rtl ? parent.width - self.width : 0;
+                            width: parent.width * clamp(root.file-progress, 0, 1);
+                            border-radius: 3px;
+                            background: Theme.accent;
+                            animate width { duration: 250ms; }
+                        }
+                    }
+                    Label {
+                        text: root.file-status;
+                        font-size: 12px;
+                        color: Theme.muted;
+                        overflow: elide;
+                    }
+                }
+                if !Tr.rtl: Button {
+                    text: root.file-running ? Tr.t("Cancel") : Tr.t("Start");
+                    primary: !root.file-running;
+                    danger: root.file-running;
+                    clicked => {
+                        if root.file-running { root.cancel-file(); } else { root.start-file(); }
+                    }
+                }
+            }
+            if root.file-result != "": Card {
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    TextEdit {
+                        text: root.file-result;
+                        read-only: true;
+                        wrap: word-wrap;
+                        font-size: 14px;
+                        height: 380px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: Tr.rtl ? LayoutAlignment.end : LayoutAlignment.start;
+                        Button {
+                            text: Tr.t("Copy");
+                            clicked => { root.copy-file-result(); }
+                        }
+                        Button {
+                            text: Tr.t("Save as Markdown");
+                            clicked => { root.save-file-result(true); }
+                        }
+                        Button {
+                            text: Tr.t("Save as text");
+                            clicked => { root.save-file-result(false); }
+                        }
+                    }
+                }
+            }
+          }
+        }
         // ------------------------------------------------------------------ About
         if root.page == 3: ScrollView {
             viewport-width: self.visible-width;

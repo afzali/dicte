@@ -68,6 +68,9 @@ enum UiEvent {
     DownloadProgress { id: String, percent: u32 },
     DownloadDone { id: String },
     DownloadFailed { message: String },
+    FileProgress { done: f64, total: Option<f64> },
+    FileDone { segments: Vec<dicte_core::engine::Segment>, took: f64 },
+    FileFailed { message: String },
     Tray(tray::TrayAction),
 }
 
@@ -91,6 +94,13 @@ struct UiState {
     downloading: Option<String>,
     /// Corrections waiting to be offered as dictionary rules.
     suggestions: Vec<(String, String)>,
+    /// The audio file chosen for transcription, its job and its result.
+    file_path: Option<std::path::PathBuf>,
+    file_cancel: Option<Arc<AtomicBool>>,
+    file_started: Option<std::time::Instant>,
+    file_segments: Vec<dicte_core::engine::Segment>,
+    /// The worker counts offered.
+    worker_choices: Vec<usize>,
     search: String,
     bar_handle: Option<isize>,
     /// Where the bar's window is on screen (x, y, width, height, physical pixels).
@@ -298,6 +308,18 @@ fn model_label(i18n: &I18n, id: &str, installed: bool) -> String {
     }
 }
 
+/// Workers for a file when the setting is automatic: half the processor's threads, 1 to 4.
+fn default_workers() -> usize {
+    (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) / 2).clamp(1, 4)
+}
+
+/// "1:05" or "1:02:03" for a number of seconds.
+fn clock(seconds: f64) -> String {
+    let s = seconds.max(0.0).round() as u64;
+    let (h, m, sec) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{sec:02}") } else { format!("{m}:{sec:02}") }
+}
+
 /// How many days in a row, up to today (or up to yesterday when nothing was dictated today yet),
 /// have at least one dictation. `days` may hold repeats, in any order.
 fn day_streak(days: &[chrono::NaiveDate], today: chrono::NaiveDate) -> u32 {
@@ -475,6 +497,51 @@ impl App {
                 // The list goes back to the model that is actually in use.
                 self.apply_selections();
             }
+            UiEvent::FileProgress { done, total } => {
+                let Some(started) = self.state.borrow().file_started else { return };
+                let i18n = self.i18n.borrow();
+                let elapsed = started.elapsed().as_secs_f64();
+                let status = match total {
+                    Some(total) if total > 0.0 => {
+                        let fraction = (done / total).min(1.0);
+                        self.main.set_file_progress(fraction as f32);
+                        let left = if fraction > 0.0 { elapsed / fraction - elapsed } else { 0.0 };
+                        i18n.t("{percent}% · {elapsed} elapsed · about {left} left")
+                            .replace("{percent}", &format!("{:.0}", fraction * 100.0))
+                            .replace("{elapsed}", &clock(elapsed))
+                            .replace("{left}", &clock(left))
+                    }
+                    _ => format!("{} · {}", clock(done), clock(elapsed)),
+                };
+                self.main.set_file_status(i18n.digits(&status).into());
+            }
+            UiEvent::FileDone { segments, took } => {
+                let audio = segments.last().map_or(0.0, |s| s.end as f64);
+                {
+                    let mut st = self.state.borrow_mut();
+                    st.file_segments = segments;
+                    st.file_cancel = None;
+                    st.file_started = None;
+                }
+                self.main.set_file_running(false);
+                self.main.set_file_progress(1.0);
+                let i18n = self.i18n.borrow();
+                let status = i18n.t("Done: {audio} of audio in {took}.").replace("{audio}", &clock(audio)).replace("{took}", &clock(took));
+                self.main.set_file_status(i18n.digits(&status).into());
+                drop(i18n);
+                self.render_file_result();
+            }
+            UiEvent::FileFailed { message } => {
+                {
+                    let mut st = self.state.borrow_mut();
+                    st.file_cancel = None;
+                    st.file_started = None;
+                }
+                self.main.set_file_running(false);
+                self.main.set_file_progress(0.0);
+                let text = if message == "cancelled" { self.tr("Cancelled.") } else { message };
+                self.main.set_file_status(text.into());
+            }
             UiEvent::Tray(tray::TrayAction::Open) => self.open_main(),
             UiEvent::Tray(tray::TrayAction::Quit) => {
                 let _ = slint::quit_event_loop();
@@ -633,6 +700,7 @@ impl App {
                 keyword_weight: dicte_core::engine::keyword_weight(config.recognition.keyword_strength),
             },
             config.audio.input_device.clone(),
+            config.audio.denoise,
         );
     }
 
@@ -1019,6 +1087,15 @@ impl App {
         m.set_persian_punctuation(config.writing.persian_punctuation);
         m.set_persian_digits(config.writing.persian_digits);
         m.set_suggestions(config.writing.suggestions);
+        m.set_denoise(config.audio.denoise);
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        let choices: Vec<usize> = [1, 2, 4, 8].into_iter().filter(|&w| w == 1 || w <= cores).collect();
+        let workers = if config.files.workers == 0 { default_workers() } else { config.files.workers };
+        m.set_worker_options(strings(choices.iter().map(|w| i18n.digits(&w.to_string()))));
+        m.set_worker_index(choices.iter().rposition(|&w| w <= workers).unwrap_or(0) as i32);
+        st.worker_choices = choices;
+        m.set_file_timestamps(config.files.timestamps);
+        m.set_file_marks(config.files.mark_uncertain);
         drop(st);
         drop(i18n);
         self.bar.set_lang(self.bar_language_label().into());
@@ -1176,6 +1253,22 @@ impl App {
             "persian-digits" => {
                 self.update_config(|c| c.writing.persian_digits = on);
             }
+            "denoise" => {
+                let config = self.update_config(|c| c.audio.denoise = on);
+                self.apply_session_options(&config);
+            }
+            "file-workers" => {
+                let workers = self.state.borrow().worker_choices.get(index).copied().unwrap_or(1);
+                self.update_config(|c| c.files.workers = workers);
+            }
+            "file-timestamps" => {
+                self.update_config(|c| c.files.timestamps = on);
+                self.render_file_result();
+            }
+            "file-marks" => {
+                self.update_config(|c| c.files.mark_uncertain = on);
+                self.render_file_result();
+            }
             "suggestions" => {
                 self.update_config(|c| c.writing.suggestions = on);
                 self.refresh_history();
@@ -1245,6 +1338,145 @@ impl App {
             self.set_bar_state(BAR_LOADING);
             self.refresh_status();
             load_model(self.shared.clone(), self.dictation.clone());
+        }
+    }
+
+    // ---- transcribing a file
+
+    fn choose_file(&self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(self.tr("Transcribe a file"))
+            .add_filter(self.tr("Audio files"), dicte_core::files::AUDIO_EXTENSIONS)
+            .pick_file()
+        else {
+            return;
+        };
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) as f64 / 1_048_576.0;
+        let mut info = format!("{size:.1} MB");
+        if let Some(seconds) = dicte_core::files::duration(&path) {
+            info = format!("{} · {info}", clock(seconds));
+        }
+        self.main.set_file_name(name.into());
+        self.main.set_file_info(self.i18n.borrow().digits(&info).into());
+        self.main.set_file_status("".into());
+        self.main.set_file_progress(0.0);
+        self.state.borrow_mut().file_path = Some(path);
+    }
+
+    fn start_file(&self) {
+        let Some(path) = self.state.borrow().file_path.clone() else {
+            self.choose_file();
+            return;
+        };
+        if self.state.borrow().file_cancel.is_some() {
+            return;
+        }
+        let config = self.shared.config();
+        let dirs = paths::model_dirs();
+        let models = dicte_engine_tinyasr::discover(&dirs);
+        let Some(model) = models.iter().find(|m| m.id == config.recognition.model).or(models.first()).cloned() else {
+            self.main.set_file_status(self.tr("No speech model found").into());
+            return;
+        };
+        let options = SessionOptions {
+            languages: config.recognition.languages.clone(),
+            keywords: config.all_keywords(),
+            keyword_weight: dicte_core::engine::keyword_weight(config.recognition.keyword_strength),
+        };
+        let workers = if config.files.workers == 0 { default_workers() } else { config.files.workers };
+        let denoise = config.audio.denoise;
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut st = self.state.borrow_mut();
+            st.file_cancel = Some(cancel.clone());
+            st.file_started = Some(std::time::Instant::now());
+            st.file_segments.clear();
+        }
+        self.main.set_file_running(true);
+        self.main.set_file_progress(0.0);
+        self.main.set_file_result("".into());
+        self.main.set_file_status(self.tr("Loading the speech model…").into());
+        std::thread::Builder::new()
+            .name("dicte-file".into())
+            .spawn(move || {
+                let started = std::time::Instant::now();
+                // One recognition thread per worker: the workers are the parallelism.
+                let result = TinyAsrEngine::load(&model, &dirs, 1).and_then(|engine| {
+                    post(UiEvent::FileProgress { done: 0.0, total: dicte_core::files::duration(&path) });
+                    dicte_core::files::transcribe_file(&engine, &path, &options, workers, denoise, &cancel, &|done, total| {
+                        post(UiEvent::FileProgress { done, total })
+                    })
+                });
+                match result {
+                    Ok(segments) => post(UiEvent::FileDone { segments, took: started.elapsed().as_secs_f64() }),
+                    Err(e) => post(UiEvent::FileFailed { message: format!("{e:#}") }),
+                }
+            })
+            .ok();
+    }
+
+    fn cancel_file(&self) {
+        if let Some(cancel) = &self.state.borrow().file_cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The transcript lines: the writing rules, dictionary and keyword casing applied, and the
+    /// words to check with a suggestion from the user's vocabulary.
+    fn file_lines(&self) -> Vec<dicte_core::files::Line> {
+        let config = self.shared.config();
+        let keywords = config.all_keywords();
+        let lexicon = self.lexicon.borrow();
+        let marks: &[char] = &['.', ',', '،', '?', '؟', '!', ':', ';', '؛', '"', '«', '»'];
+        self.state
+            .borrow()
+            .file_segments
+            .iter()
+            .map(|s| {
+                let text = text::keyword_casing(&text::process(&s.text, &config.writing, &config.replacements), &config.recognition.keywords);
+                let check = if config.files.mark_uncertain {
+                    s.words
+                        .iter()
+                        .filter(|w| w.is_uncertain())
+                        .map(|w| text::process(&w.text, &config.writing, &[]).trim_matches(marks).to_string())
+                        .filter(|w| !w.is_empty() && !keywords.iter().any(|k| k.eq_ignore_ascii_case(w)))
+                        .map(|w| {
+                            let suggestion = lexicon.suggest(&w).filter(|_| config.writing.suggestions);
+                            (w, suggestion)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                dicte_core::files::Line { start: s.start, end: s.end, text, check }
+            })
+            .collect()
+    }
+
+    fn file_layout(&self, markdown: bool) -> dicte_core::files::Layout {
+        let config = self.shared.config();
+        let title = self.state.borrow().file_path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        dicte_core::files::Layout { timestamps: config.files.timestamps, markdown, persian_digits: config.writing.persian_digits, title }
+    }
+
+    fn render_file_result(&self) {
+        if self.state.borrow().file_segments.is_empty() {
+            return;
+        }
+        let text = dicte_core::files::write_transcript(&self.file_lines(), &self.file_layout(false));
+        self.main.set_file_result(text.into());
+    }
+
+    fn save_file_result(&self, markdown: bool) {
+        let stem = self.state.borrow().file_path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "transcript".into());
+        let ext = if markdown { "md" } else { "txt" };
+        let Some(path) = rfd::FileDialog::new().set_file_name(format!("{stem}.{ext}")).add_filter(ext, &[ext]).save_file() else {
+            return;
+        };
+        let text = dicte_core::files::write_transcript(&self.file_lines(), &self.file_layout(markdown));
+        if let Err(e) = std::fs::write(&path, text) {
+            self.main.set_file_status(format!("{e:#}").into());
         }
     }
 
@@ -1371,6 +1603,13 @@ impl App {
             app.learn_from_files();
             app.refresh_history();
         }));
+        m.on_choose_file(with_app!(|app| { app.choose_file() }));
+        m.on_start_file(with_app!(|app| { app.start_file() }));
+        m.on_cancel_file(with_app!(|app| { app.cancel_file() }));
+        m.on_copy_file_result(with_app!(|app| {
+            let _ = dicte_platform::copy_to_clipboard(&app.main.get_file_result());
+        }));
+        m.on_save_file_result(with_app!(|app, markdown| { app.save_file_result(markdown) }));
         m.on_export_settings(with_app!(|app| { app.export_settings() }));
         m.on_import_settings(with_app!(|app| { app.import_settings() }));
         m.on_open_data_dir(|| {
@@ -1515,6 +1754,11 @@ fn main() -> anyhow::Result<()> {
             model_rows: Vec::new(),
             downloading: None,
             suggestions: Vec::new(),
+            file_path: None,
+            file_cancel: None,
+            file_started: None,
+            file_segments: Vec::new(),
+            worker_choices: Vec::new(),
             search: String::new(),
             bar_handle: None,
             bar_rect: None,

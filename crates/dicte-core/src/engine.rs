@@ -17,7 +17,9 @@ pub struct ModelFile {
 }
 
 /// Below this confidence (0..1) a recognised word counts as uncertain and is marked for review.
-pub const UNCERTAIN_BELOW: f32 = 0.5;
+/// Misrecognised names scored 0.2-0.45 in tests, while correct words mostly stay above 0.4;
+/// the two overlap, so this is a compromise that keeps false alarms rare.
+pub const UNCERTAIN_BELOW: f32 = 0.4;
 
 /// A recognised word and how sure the model is of it.
 #[derive(Clone, Debug, PartialEq)]
@@ -86,7 +88,7 @@ pub struct Segment {
 }
 
 /// A loaded model. Read-only, so it can serve one session after another.
-pub trait Engine: Send {
+pub trait Engine: Send + Sync {
     /// Engine name, e.g. `tinyasr`.
     fn name(&self) -> &str;
     /// Language codes the loaded model understands.

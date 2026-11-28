@@ -10,7 +10,7 @@ name = "dicte-cli"
 path = "src/main.rs"
 
 [dependencies]
-dicte-core = { workspace = true, features = ["audio", "history"] }
+dicte-core = { workspace = true, features = ["audio", "history", "files"] }
 dicte-engine-tinyasr = { workspace = true, features = ["download"] }
 dicte-platform.workspace = true
 anyhow.workspace = true

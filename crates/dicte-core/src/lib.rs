@@ -6,9 +6,12 @@
 #[cfg(feature = "audio")]
 pub mod audio;
 pub mod config;
+pub mod denoise;
 #[cfg(feature = "audio")]
 pub mod dictation;
 pub mod engine;
+#[cfg(feature = "files")]
+pub mod files;
 #[cfg(feature = "history")]
 pub mod history;
 pub mod paths;

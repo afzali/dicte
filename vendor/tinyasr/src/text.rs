@@ -39,7 +39,11 @@ pub fn words(pieces: &[String], tk: &[Token], t0: f64) -> Vec<W> {
                 if p.chars().any(char::is_alphanumeric) {
                     last.tw = t;
                 }
-                last.lp = last.lp.min(k.logp); // the least certain token (Dicte)
+                // the least certain token with a letter or digit (Dicte): the model is often unsure
+                // of punctuation, which says nothing about the word
+                if p.chars().any(char::is_alphanumeric) {
+                    last.lp = last.lp.min(k.logp);
+                }
             }
             _ => out.push(W { w: p.replace('▁', ""), t, te: t, tw: t, lp: k.logp, ts: alloc::vec![(0, t)], join: false }),
         }

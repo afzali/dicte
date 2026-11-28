@@ -312,6 +312,12 @@ mod tests {
     }
 
     #[test]
+    fn models_can_be_shared_between_threads() {
+        fn sync<T: Sync + Send>() {}
+        sync::<tinyasr::Models>();
+    }
+
+    #[test]
     fn confidence_is_the_probability() {
         let w = tinyasr::Word { logp: (0.25f32).ln(), ..word("x", false) };
         assert!((recognized(&[w])[0].confidence - 0.25).abs() < 1e-6);

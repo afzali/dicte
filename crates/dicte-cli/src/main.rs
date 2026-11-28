@@ -2,6 +2,8 @@
 //! `dicte-cli --mic [language ...]`       transcribe the microphone until Enter is pressed
 //! `dicte-cli --models`                   list the models that were found
 //! `dicte-cli --download <id>`            fetch a model from the TinyASR repository
+//! `dicte-cli --transcribe <file> [workers] [--timestamps] [--md] [language ...]`
+//!                                        transcribe any audio file on several threads
 //!
 //! Handy for checking a model on your own voice without the desktop app.
 
@@ -51,6 +53,42 @@ fn print(events: Vec<EngineEvent>) {
     }
 }
 
+/// `--transcribe <file> [workers] [--timestamps] [--md] [language ...]`
+fn transcribe(args: &[String], dirs: &[std::path::PathBuf], models: &[dicte_core::engine::ModelFile]) -> Result<()> {
+    use dicte_core::files::{transcribe_file, write_transcript, Layout, Line};
+    let Some(path) = args.first() else { bail!("usage: dicte-cli --transcribe <file> [workers] [--timestamps] [--md]") };
+    let workers: usize = args.get(1).and_then(|w| w.parse().ok()).unwrap_or(2);
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let languages: Vec<String> = args.iter().skip(1).filter(|a| a.len() <= 3 && !a.starts_with('-') && a.parse::<usize>().is_err()).cloned().collect();
+    let model = models.first().ok_or_else(|| anyhow::anyhow!("no model found"))?;
+    // one thread per worker: the workers are the parallelism
+    let engine = TinyAsrEngine::load(model, dirs, 1)?;
+    let options = SessionOptions { languages, ..Default::default() };
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let started = Instant::now();
+    let segments = transcribe_file(&engine, std::path::Path::new(path), &options, workers, std::env::var_os("DICTE_DENOISE").is_some(), &cancel, &|done, total| {
+        match total {
+            Some(t) => eprintln!("[{:.0}% of {:.0} s, {:.1} s elapsed]", 100.0 * done / t, t, started.elapsed().as_secs_f32()),
+            None => eprintln!("[{done:.0} s done]"),
+        }
+    })?;
+    let took = started.elapsed().as_secs_f32();
+    let audio = segments.last().map_or(0.0, |s| s.end);
+    let lines: Vec<Line> = segments
+        .iter()
+        .map(|s| Line {
+            start: s.start,
+            end: s.end,
+            text: s.text.clone(),
+            check: s.words.iter().filter(|w| w.is_uncertain()).map(|w| (w.text.clone(), None)).collect(),
+        })
+        .collect();
+    let layout = Layout { timestamps: flag("--timestamps"), markdown: flag("--md"), persian_digits: false, title: path.clone() };
+    print!("{}", write_transcript(&lines, &layout));
+    eprintln!("[{audio:.0} s of audio in {took:.1} s with {workers} workers: {:.1}x real time]", audio / took.max(0.01));
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let dirs = paths::model_dirs();
@@ -75,6 +113,9 @@ fn main() -> Result<()> {
         })?;
         println!("{}", path.display());
         return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("--transcribe") {
+        return transcribe(&args[1..], &dirs, &models);
     }
     if args.first().map(String::as_str) == Some("--type") {
         // Types the given text into the focused window after a few seconds: for testing insertion.
@@ -117,7 +158,10 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let pcm = read_wav(input)?;
+    let mut pcm = read_wav(input)?;
+    if std::env::var_os("DICTE_DENOISE").is_some() {
+        pcm = dicte_core::denoise::Denoiser::clean(&pcm);
+    }
     let seconds = pcm.len() as f32 / SAMPLE_RATE as f32;
     let t = Instant::now();
     // Fed in 100 ms pieces, as the microphone would deliver it.
