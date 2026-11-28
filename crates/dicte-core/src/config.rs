@@ -27,11 +27,25 @@ pub struct UiConfig {
     pub theme: String,
     /// Keep the floating bar on screen while idle.
     pub show_bar: bool,
+    /// Where the floating bar sits: `bottom`, `top`, `bottom-left`, `bottom-right`, `top-left`
+    /// or `top-right`.
+    pub bar_position: String,
+    /// Start Dicte (hidden) when the user signs in.
+    pub start_with_system: bool,
 }
+
+/// The places the floating bar can sit, in the order the settings list shows them.
+pub const BAR_POSITIONS: &[&str] = &["bottom", "top", "bottom-left", "bottom-right", "top-left", "top-right"];
 
 impl Default for UiConfig {
     fn default() -> Self {
-        Self { language: "en".into(), theme: "system".into(), show_bar: true }
+        Self {
+            language: "en".into(),
+            theme: "system".into(),
+            show_bar: true,
+            bar_position: "bottom".into(),
+            start_with_system: false,
+        }
     }
 }
 
@@ -122,6 +136,16 @@ pub struct Replacement {
 }
 
 impl Config {
+    /// The settings as TOML text, as exported to a backup file.
+    pub fn to_toml(&self) -> Result<String> {
+        Ok(toml::to_string_pretty(self)?)
+    }
+
+    /// Reads settings from TOML text; anything missing gets its default.
+    pub fn from_toml(text: &str) -> Result<Config> {
+        Ok(toml::from_str(text)?)
+    }
+
     /// Reads the settings file; a missing file gives the defaults.
     pub fn load(path: &Path) -> Result<Config> {
         match std::fs::read_to_string(path) {

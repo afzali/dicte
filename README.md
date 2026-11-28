@@ -11,15 +11,19 @@ is when you ask it to download another speech model.
 
 ## Features
 
-- Works in every text field, through a global shortcut or the small floating bar.
+- Works in every text field, through a global shortcut or the small floating bar. The bar is a
+  thin glass line until you point at it; put it at the top or bottom of the screen or in a corner.
 - Hold-to-talk or press-to-toggle.
 - Live preview of what is being recognised, with punctuation and capitalisation.
-- Local history: what you said, when, and in which application. Audio is never stored.
+- Local history, grouped by day: what you said, when, and in which application, with your word
+  count, words per minute and days in a row. Audio is never stored.
 - Personal dictionary: fix words the model gets wrong, expand short phrases into longer text.
 - Nine speech models covering 15 languages: pick one in Settings and it is downloaded on the
   spot. The interface is translatable too.
   English and Persian are included, with right-to-left layout.
 - Portable: one executable plus a `models` folder. Settings and history live in `data` next to it.
+- Optionally starts with Windows, quietly in the background.
+- Export your settings and dictionary to a file and import them on another computer.
 
 ## Status
 

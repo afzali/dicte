@@ -14,13 +14,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dicte_core::config::{Config, HotkeyMode, InsertMethod, Replacement};
+use dicte_core::config::{Config, HotkeyMode, InsertMethod, Replacement, BAR_POSITIONS};
 use dicte_core::dictation::{Dictation, DictationEvent};
 use dicte_core::engine::{Engine, ModelFile, SessionOptions};
 use dicte_core::history::{History, NewEntry};
 use dicte_core::{audio, paths, text};
 use dicte_engine_tinyasr::TinyAsrEngine;
-use dicte_platform::{keys, overlay, AppInfo, Hotkey, HotkeyEvent};
+use dicte_platform::{autostart, keys, overlay, AppInfo, Hotkey, HotkeyEvent};
 use i18n::I18n;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -89,6 +89,8 @@ struct UiState {
     downloading: Option<String>,
     search: String,
     bar_handle: Option<isize>,
+    /// Where the bar's window is on screen (x, y, width, height, physical pixels).
+    bar_rect: Option<(i32, i32, i32, i32)>,
     shown_level: f32,
     rev: i32,
     error_serial: u32,
@@ -272,6 +274,27 @@ fn model_label(i18n: &I18n, id: &str, installed: bool) -> String {
         }
         _ => name,
     }
+}
+
+/// How many days in a row, up to today (or up to yesterday when nothing was dictated today yet),
+/// have at least one dictation. `days` may hold repeats, in any order.
+fn day_streak(days: &[chrono::NaiveDate], today: chrono::NaiveDate) -> u32 {
+    let has = |d: chrono::NaiveDate| days.contains(&d);
+    let mut day = if has(today) { today } else { today - chrono::Duration::days(1) };
+    let mut streak = 0;
+    while has(day) {
+        streak += 1;
+        day -= chrono::Duration::days(1);
+    }
+    streak
+}
+
+/// Names of the bar positions, in the order of [`BAR_POSITIONS`].
+fn bar_position_names(i18n: &I18n) -> Vec<String> {
+    ["Bottom center", "Top center", "Bottom left", "Bottom right", "Top left", "Top right"]
+        .iter()
+        .map(|key| i18n.t(key))
+        .collect()
 }
 
 /// The end of a long text, cut at a word, for the bar's preview.
@@ -461,24 +484,59 @@ impl App {
         });
     }
 
-    /// Sizes the bar's window to what it shows and keeps it at the bottom centre of the screen.
+    /// Sizes the bar's window to what it shows and keeps it at the screen edge or corner chosen
+    /// in the settings. The window grows away from that edge, so the capsule itself stays put.
     fn layout_bar(&self) {
         let Some(handle) = self.state.borrow().bar_handle else { return };
+        let config = self.shared.config();
+        let position = config.ui.bar_position.as_str();
+        let at_top = position.starts_with("top");
+        let align = if position.ends_with("left") { 1 } else if position.ends_with("right") { 2 } else { 0 };
+        self.bar.set_at_top(at_top);
+        self.bar.set_align(align);
+
         let state = self.bar.get_state();
         let (width, height) = match state {
             BAR_LISTENING | BAR_FINISHING if !self.bar.get_partial().is_empty() => (462.0, 140.0),
             BAR_LISTENING | BAR_FINISHING => (266.0, 54.0),
             BAR_LOADING => (204.0, 38.0),
             BAR_ERROR => (420.0, 38.0),
-            _ => (100.0, 38.0),
+            _ if self.bar.get_hovered() => (400.0, 76.0),
+            // Room around the thin capsule makes it easy to reach with the mouse.
+            _ => (72.0, 20.0),
         };
-        let visible = state != BAR_IDLE || self.shared.config().ui.show_bar;
+        let visible = state != BAR_IDLE || config.ui.show_bar;
         let scale = self.bar.window().scale_factor();
         let (w, h) = ((width * scale).round() as i32, (height * scale).round() as i32);
         let (ax, ay, aw, ah) = overlay::work_area();
-        let margin = (10.0 * scale).round() as i32;
-        overlay::place(handle, ax + (aw - w) / 2, ay + ah - h - margin, w, h);
+        let margin = (if at_top { 6.0 } else { 10.0 } * scale).round() as i32;
+        let side = (16.0 * scale).round() as i32;
+        let x = match align {
+            1 => ax + side,
+            2 => ax + aw - w - side,
+            _ => ax + (aw - w) / 2,
+        };
+        let y = if at_top { ay + margin } else { ay + ah - h - margin };
+        overlay::place(handle, x, y, w, h);
         overlay::set_visible(handle, visible);
+        self.state.borrow_mut().bar_rect = visible.then_some((x, y, w, h));
+    }
+
+    /// Grows the idle bar while the mouse is over it and shrinks it again when the mouse leaves.
+    fn track_hover(&self) {
+        let idle = self.bar.get_state() == BAR_IDLE;
+        let rect = self.state.borrow().bar_rect;
+        let inside = match rect {
+            Some((x, y, w, h)) if idle => {
+                let (cx, cy) = dicte_platform::cursor_pos();
+                cx >= x && cx < x + w && cy >= y && cy < y + h
+            }
+            _ => false,
+        };
+        if inside != self.bar.get_hovered() {
+            self.bar.set_hovered(inside);
+            self.layout_bar();
+        }
     }
 
     fn bar_language_label(&self) -> String {
@@ -544,6 +602,16 @@ impl App {
                 }
             }
         };
+        // The bar's hover hint, split around the keys so they can be highlighted.
+        let template = match config.hotkey.mode {
+            HotkeyMode::Hold => self.tr("Click or hold {keys} to start dictating"),
+            HotkeyMode::Toggle => self.tr("Click or press {keys} to start dictating"),
+        };
+        let (before, after) = template.split_once("{keys}").unwrap_or((template.as_str(), ""));
+        self.bar.set_hint_before(before.trim().into());
+        self.bar.set_hint_keys(keys.clone().into());
+        self.bar.set_hint_after(after.trim().into());
+
         // A sentence that starts with Latin key names would otherwise be laid out left to right.
         let body = if self.i18n.borrow().rtl() { format!("\u{200F}{body}") } else { body };
         self.main.set_status_kind(kind);
@@ -556,24 +624,26 @@ impl App {
         let i18n = self.i18n.borrow();
         let search = self.state.borrow().search.clone();
         let today = chrono::Local::now().date_naive();
+        let local = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).map(|t| t.with_timezone(&chrono::Local));
+        let day_name = |date: chrono::NaiveDate| match (today - date).num_days() {
+            0 => i18n.t("Today"),
+            1 => i18n.t("Yesterday"),
+            _ if i18n.rtl() => i18n.digits(&date.format("%Y/%m/%d").to_string()),
+            _ => date.format("%B %-d, %Y").to_string(),
+        };
+        let mut previous_day = None;
         let items: Vec<HistoryItem> = history
             .list(&search, 300)
             .unwrap_or_default()
             .into_iter()
             .map(|e| {
-                let when = chrono::DateTime::from_timestamp(e.timestamp, 0)
-                    .map(|t| t.with_timezone(&chrono::Local))
-                    .map(|t| {
-                        let days = (today - t.date_naive()).num_days();
-                        let clock = t.format("%H:%M").to_string();
-                        match days {
-                            0 => format!("{} {clock}", i18n.t("Today")),
-                            1 => format!("{} {clock}", i18n.t("Yesterday")),
-                            _ => format!("{} {clock}", t.format("%Y-%m-%d")),
-                        }
-                    })
-                    .unwrap_or_default();
-                let mut meta = vec![when];
+                let when = local(e.timestamp);
+                // A heading above the first (newest) dictation of each day.
+                let date = when.map(|t| t.date_naive());
+                let day = if date != previous_day { date.map(day_name).unwrap_or_default() } else { String::new() };
+                previous_day = date;
+                let time = when.map(|t| i18n.digits(&t.format("%H:%M").to_string())).unwrap_or_default();
+                let mut meta = Vec::new();
                 if !e.app.is_empty() {
                     meta.push(e.app.trim_end_matches(".exe").to_string());
                 }
@@ -583,6 +653,8 @@ impl App {
                 meta.push(format!("{} {}", (e.duration_ms as f64 / 1000.0).round() as i64, i18n.t("s")));
                 HistoryItem {
                     id: e.id as i32,
+                    day: day.to_uppercase().into(),
+                    time: time.into(),
                     rtl: i18n::is_rtl_text(&e.text),
                     text: e.text.into(),
                     // In a right-to-left interface a mark on each side of the separator keeps
@@ -592,10 +664,13 @@ impl App {
             })
             .collect();
         self.main.set_history(ModelRc::new(VecModel::from(items)));
-        let (count, words, ms) = history.totals().unwrap_or_default();
-        self.main.set_stat_count(i18n.digits(&count.to_string()).into());
+        let (_, words, ms) = history.totals().unwrap_or_default();
+        let wpm = if ms > 0 { (words as f64 / (ms as f64 / 60_000.0)).round() as i64 } else { 0 };
+        let days: Vec<chrono::NaiveDate> =
+            history.timestamps().unwrap_or_default().into_iter().filter_map(|ts| local(ts).map(|t| t.date_naive())).collect();
         self.main.set_stat_words(i18n.digits(&words.to_string()).into());
-        self.main.set_stat_minutes(i18n.digits(&format!("{:.1}", ms as f64 / 60_000.0)).into());
+        self.main.set_stat_wpm(i18n.digits(&wpm.to_string()).into());
+        self.main.set_stat_streak(i18n.digits(&day_streak(&days, today).to_string()).into());
     }
 
     fn add_history(&self, text: String, duration_ms: u64) {
@@ -647,6 +722,9 @@ impl App {
             _ => 0,
         });
         m.set_show_bar(config.ui.show_bar);
+        m.set_start_with_system(config.ui.start_with_system);
+        m.set_bar_positions(strings(bar_position_names(&i18n)));
+        m.set_bar_position_index(BAR_POSITIONS.iter().position(|p| *p == config.ui.bar_position).unwrap_or(0) as i32);
 
         let mut shortcuts = keys::presets();
         if !shortcuts.contains(&config.hotkey.keys) {
@@ -713,6 +791,7 @@ impl App {
         let st = self.state.borrow();
         let m = &self.main;
         m.set_ui_language_index(self.i18n.borrow().current_index() as i32);
+        m.set_bar_position_index(BAR_POSITIONS.iter().position(|p| *p == config.ui.bar_position).unwrap_or(0) as i32);
         m.set_shortcut_index(st.shortcuts.iter().position(|k| *k == config.hotkey.keys).unwrap_or(0) as i32);
         m.set_model_index(st.model_rows.iter().position(|(id, _)| *id == config.recognition.model).unwrap_or(0) as i32);
         let language = config.recognition.languages.first().and_then(|c| st.engine_languages.iter().position(|l| l == c));
@@ -769,6 +848,20 @@ impl App {
                 self.update_config(|c| c.ui.show_bar = on);
                 self.layout_bar();
             }
+            "start-with-system" => {
+                if let Err(e) = autostart::set(on) {
+                    log::error!("{e:#}");
+                    self.main.set_start_with_system(!on);
+                    self.show_error(&format!("{e:#}"));
+                    return;
+                }
+                self.update_config(|c| c.ui.start_with_system = on);
+            }
+            "bar-position" => {
+                let position = BAR_POSITIONS.get(index).copied().unwrap_or("bottom");
+                self.update_config(|c| c.ui.bar_position = position.into());
+                self.layout_bar();
+            }
             "shortcut" => {
                 let Some(keys) = self.state.borrow().shortcuts.get(index).cloned() else { return };
                 Hotkey::set_keys_global(&keys);
@@ -818,6 +911,70 @@ impl App {
                 self.update_config(|c| c.history.enabled = on);
             }
             other => log::warn!("unknown setting {other}"),
+        }
+    }
+
+    /// Saves the settings and dictionary to a file the user picks.
+    fn export_settings(&self) {
+        let date = chrono::Local::now().format("%Y-%m-%d");
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(self.tr("Dicte settings"))
+            .set_file_name(format!("dicte-settings-{date}.toml"))
+            .add_filter(self.tr("Dicte settings"), &["toml"])
+            .save_file()
+        else {
+            return;
+        };
+        let header = format!("# Dicte settings, exported {date}. Import them under Settings > Backup.\n\n");
+        let result = self.shared.config().to_toml().and_then(|text| Ok(std::fs::write(&path, header + &text)?));
+        let note = match result {
+            Ok(()) => self.tr("Settings saved to {file}").replace("{file}", &path.display().to_string()),
+            Err(e) => format!("{}: {e:#}", self.tr("Could not save the settings")),
+        };
+        self.main.set_backup_note(note.into());
+    }
+
+    /// Loads settings and dictionary from a file the user picks and applies them at once.
+    fn import_settings(self: &Rc<Self>) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(self.tr("Dicte settings"))
+            .add_filter(self.tr("Dicte settings"), &["toml"])
+            .pick_file()
+        else {
+            return;
+        };
+        let file = path.display().to_string();
+        let loaded = std::fs::read_to_string(&path).map_err(anyhow::Error::from).and_then(|text| Config::from_toml(&text));
+        match loaded {
+            Ok(config) => {
+                self.apply_config(config);
+                self.main.set_backup_note(self.tr("Settings loaded from {file}").replace("{file}", &file).into());
+            }
+            Err(e) => {
+                self.main.set_backup_note(format!("{}: {e:#}", self.tr("Could not load {file}").replace("{file}", &file)).into());
+            }
+        }
+    }
+
+    /// Replaces every setting at once (after an import) and brings everything in line with them.
+    fn apply_config(self: &Rc<Self>, config: Config) {
+        let previous = self.shared.config();
+        self.update_config(|c| *c = config.clone());
+        self.i18n.borrow_mut().select(&config.ui.language);
+        self.apply_theme();
+        self.apply_language();
+        Hotkey::set_keys_global(&config.hotkey.keys);
+        self.refresh_rules();
+        self.apply_session_options(&config);
+        if let Err(e) = autostart::set(config.ui.start_with_system) {
+            log::error!("{e:#}");
+        }
+        self.layout_bar();
+        if config.recognition.model != previous.recognition.model {
+            self.state.borrow_mut().model = ModelState::Loading;
+            self.set_bar_state(BAR_LOADING);
+            self.refresh_status();
+            load_model(self.shared.clone(), self.dictation.clone());
         }
     }
 
@@ -900,6 +1057,8 @@ impl App {
             });
             app.refresh_rules();
         }));
+        m.on_export_settings(with_app!(|app| { app.export_settings() }));
+        m.on_import_settings(with_app!(|app| { app.import_settings() }));
         m.on_open_data_dir(|| {
             let _ = std::fs::create_dir_all(paths::data_dir());
             dicte_platform::open_folder(&paths::data_dir());
@@ -940,6 +1099,7 @@ impl App {
                     app.layout_bar();
                 }
             }
+            app.track_hover();
             if app.bar.get_state() != BAR_LISTENING {
                 return;
             }
@@ -1040,6 +1200,7 @@ fn main() -> anyhow::Result<()> {
             downloading: None,
             search: String::new(),
             bar_handle: None,
+            bar_rect: None,
             shown_level: 0.0,
             rev: 0,
             error_serial: 0,
@@ -1095,6 +1256,13 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
+    // Re-registering also follows the executable if the portable folder was moved.
+    if config.ui.start_with_system || autostart::is_enabled() {
+        if let Err(e) = autostart::set(config.ui.start_with_system) {
+            log::error!("{e:#}");
+        }
+    }
+
     load_model(shared, dictation);
 
     app.bar.show()?;
@@ -1106,4 +1274,19 @@ fn main() -> anyhow::Result<()> {
 
     APP.with(|a| *a.borrow_mut() = None);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_consecutive_days_up_to_today_or_yesterday() {
+        let d = |day: u32| chrono::NaiveDate::from_ymd_opt(2026, 11, day).unwrap();
+        assert_eq!(day_streak(&[], d(28)), 0);
+        assert_eq!(day_streak(&[d(28), d(28), d(27), d(26), d(24)], d(28)), 3);
+        // Nothing yet today: the streak up to yesterday still counts.
+        assert_eq!(day_streak(&[d(27), d(26)], d(28)), 2);
+        assert_eq!(day_streak(&[d(25)], d(28)), 0);
+    }
 }

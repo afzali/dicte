@@ -21,6 +21,7 @@ toml.workspace = true
 slint = { version = "~1.14", features = ["raw-window-handle-06"] }
 raw-window-handle = "0.6"
 tray-icon = "0.19"
+rfd = "0.15"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [build-dependencies]

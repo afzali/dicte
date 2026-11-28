@@ -112,6 +112,43 @@ pub fn foreground_app() -> AppInfo {
     imp::foreground_app()
 }
 
+/// Starting the application when the user signs in.
+pub mod autostart {
+    use anyhow::Result;
+
+    use super::imp;
+
+    const NAME: &str = "Dicte";
+
+    /// The command that starts this executable quietly (window hidden).
+    fn command() -> Result<String> {
+        Ok(format!("\"{}\" --hidden", std::env::current_exe()?.display()))
+    }
+
+    /// Turns starting at sign-in on or off. Turning it on again after the executable has moved
+    /// (Dicte is portable) points the entry at the new location.
+    pub fn set(enabled: bool) -> Result<()> {
+        if enabled {
+            imp::set_autostart(NAME, Some(&command()?))
+        } else {
+            imp::set_autostart(NAME, None)
+        }
+    }
+
+    /// Whether this executable is registered to start at sign-in.
+    pub fn is_enabled() -> bool {
+        match (imp::autostart_command(NAME), command()) {
+            (Some(registered), Ok(ours)) => registered.eq_ignore_ascii_case(&ours),
+            _ => false,
+        }
+    }
+}
+
+/// The mouse pointer's position on screen, in physical pixels.
+pub fn cursor_pos() -> (i32, i32) {
+    imp::cursor_pos()
+}
+
 /// Whether the system is set to a dark theme.
 pub fn system_prefers_dark() -> bool {
     imp::system_prefers_dark()

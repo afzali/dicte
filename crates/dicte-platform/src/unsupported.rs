@@ -35,6 +35,18 @@ pub fn single_instance(_name: &str) -> bool {
     true
 }
 
+pub fn set_autostart(_name: &str, _command: Option<&str>) -> Result<()> {
+    bail!("starting at sign-in is not implemented on this system yet")
+}
+
+pub fn autostart_command(_name: &str) -> Option<String> {
+    None
+}
+
+pub fn cursor_pos() -> (i32, i32) {
+    (-1, -1)
+}
+
 pub fn system_prefers_dark() -> bool {
     true
 }

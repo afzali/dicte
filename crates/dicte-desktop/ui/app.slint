@@ -11,6 +11,9 @@ export struct HistoryItem {
     text: string,
     meta: string,
     rtl: bool,
+    // The day heading shown above the first dictation of each day; empty for the others.
+    day: string,
+    time: string,
 }
 
 export struct RuleItem {
@@ -70,51 +73,71 @@ component Stat inherits Card {
     }
 }
 
+component TimeLabel inherits Label {
+    width: 64px;
+    height: 20px;
+    font-size: 12px;
+    color: Theme.muted;
+    horizontal-alignment: center;
+}
+
 component HistoryCard inherits Card {
     in property <HistoryItem> item;
     callback copy();
     callback remove();
     background: touch.has-hover ? Theme.card-hover : Theme.card;
     touch := TouchArea { }
-    VerticalLayout {
-        padding: 14px;
+    // The time on the reading side, the text and its details beside it.
+    HorizontalLayout {
+        padding-top: 14px;
         padding-bottom: 8px;
-        spacing: 6px;
-        Text {
-            text: root.item.text;
-            color: Theme.text;
-            font-family: Theme.font;
-            font-size: 14px;
-            wrap: word-wrap;
-            horizontal-alignment: root.item.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+        padding-left: Tr.rtl ? 14px : 0;
+        padding-right: Tr.rtl ? 0 : 14px;
+        if !Tr.rtl: TimeLabel {
+            text: root.item.time;
         }
-        HorizontalLayout {
-            spacing: 2px;
-            if Tr.rtl: IconButton {
-                icon: Icons.trash;
-                hover-tint: Theme.danger;
-                clicked => { root.remove(); }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            Text {
+                text: root.item.text;
+                color: Theme.text;
+                font-family: Theme.font;
+                font-size: 14px;
+                wrap: word-wrap;
+                horizontal-alignment: root.item.rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
             }
-            if Tr.rtl: IconButton {
-                icon: Icons.copy;
-                clicked => { root.copy(); }
+            HorizontalLayout {
+                spacing: 2px;
+                if Tr.rtl: IconButton {
+                    icon: Icons.trash;
+                    hover-tint: Theme.danger;
+                    clicked => { root.remove(); }
+                }
+                if Tr.rtl: IconButton {
+                    icon: Icons.copy;
+                    clicked => { root.copy(); }
+                }
+                Label {
+                    text: root.item.meta;
+                    font-size: 11.5px;
+                    color: Theme.muted;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if !Tr.rtl: IconButton {
+                    icon: Icons.copy;
+                    clicked => { root.copy(); }
+                }
+                if !Tr.rtl: IconButton {
+                    icon: Icons.trash;
+                    hover-tint: Theme.danger;
+                    clicked => { root.remove(); }
+                }
             }
-            Label {
-                text: root.item.meta;
-                font-size: 11.5px;
-                color: Theme.muted;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-            if !Tr.rtl: IconButton {
-                icon: Icons.copy;
-                clicked => { root.copy(); }
-            }
-            if !Tr.rtl: IconButton {
-                icon: Icons.trash;
-                hover-tint: Theme.danger;
-                clicked => { root.remove(); }
-            }
+        }
+        if Tr.rtl: TimeLabel {
+            text: root.item.time;
         }
     }
 }
@@ -143,9 +166,9 @@ export component MainWindow inherits Window {
     in property <int> status-kind: 2;
     in property <string> status-title;
     in property <string> status-text;
-    in property <string> stat-count;
     in property <string> stat-words;
-    in property <string> stat-minutes;
+    in property <string> stat-wpm;
+    in property <string> stat-streak;
 
     // History
     in property <[HistoryItem]> history;
@@ -164,6 +187,12 @@ export component MainWindow inherits Window {
     in-out property <int> ui-language-index;
     in-out property <int> theme-index;
     in-out property <bool> show-bar;
+    in-out property <bool> start-with-system;
+    in property <[string]> bar-positions;
+    in-out property <int> bar-position-index;
+    in property <string> backup-note;
+    callback export-settings();
+    callback import-settings();
     in property <[string]> shortcuts;
     in-out property <int> shortcut-index;
     in-out property <int> mode-index;
@@ -360,16 +389,16 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 spacing: 12px;
                 Stat {
-                    value: root.stat-count;
-                    caption: Tr.t("Dictations");
-                }
-                Stat {
                     value: root.stat-words;
                     caption: Tr.t("Words");
                 }
                 Stat {
-                    value: root.stat-minutes;
-                    caption: Tr.t("Minutes spoken");
+                    value: root.stat-wpm;
+                    caption: Tr.t("Words per minute");
+                }
+                Stat {
+                    value: root.stat-streak;
+                    caption: Tr.t("Days in a row");
                 }
             }
 
@@ -448,10 +477,18 @@ export component MainWindow inherits Window {
                     spacing: 10px;
                     padding-bottom: 24px;
                     padding-right: 6px;
-                    for item in root.history: HistoryCard {
-                        item: item;
-                        copy => { root.copy-entry(item.id); }
-                        remove => { root.delete-entry(item.id); }
+                    for item in root.history: VerticalLayout {
+                        spacing: 8px;
+                        if item.day != "": SectionTitle {
+                            text: item.day;
+                            height: 26px;
+                            vertical-alignment: bottom;
+                        }
+                        HistoryCard {
+                            item: item;
+                            copy => { root.copy-entry(item.id); }
+                            remove => { root.delete-entry(item.id); }
+                        }
                     }
                 }
             }
@@ -609,12 +646,29 @@ export component MainWindow inherits Window {
                             }
                         }
                         Row {
+                            title: Tr.t("Start with Windows");
+                            hint: Tr.t("Open Dicte quietly in the background when you sign in.");
+                            Toggle {
+                                on <=> root.start-with-system;
+                                toggled(v) => { root.changed("start-with-system", v ? 1 : 0); }
+                            }
+                        }
+                        Row {
                             title: Tr.t("Floating bar");
                             hint: Tr.t("Keep the small bar on screen when not dictating.");
-                            last: true;
                             Toggle {
                                 on <=> root.show-bar;
                                 toggled(v) => { root.changed("show-bar", v ? 1 : 0); }
+                            }
+                        }
+                        Row {
+                            title: Tr.t("Floating bar position");
+                            last: true;
+                            ComboBox {
+                                width: 190px;
+                                model: root.bar-positions;
+                                current-index <=> root.bar-position-index;
+                                selected => { root.changed("bar-position", self.current-index); }
                             }
                         }
                     }
@@ -732,6 +786,32 @@ export component MainWindow inherits Window {
                             Toggle {
                                 on <=> root.history-enabled;
                                 toggled(v) => { root.changed("history-enabled", v ? 1 : 0); }
+                            }
+                        }
+                    }
+                }
+
+                SectionTitle {
+                    text: Tr.t("Backup");
+                }
+                Card {
+                    VerticalLayout {
+                        Row {
+                            title: Tr.t("Settings and dictionary");
+                            hint: root.backup-note != "" ? root.backup-note : Tr.t("Save them to a file, or load them from one, for example on another computer.");
+                            last: true;
+                            // Export comes first in reading order, whichever way the language reads.
+                            if Tr.rtl: Button {
+                                text: Tr.t("Import");
+                                clicked => { root.import-settings(); }
+                            }
+                            Button {
+                                text: Tr.t("Export");
+                                clicked => { root.export-settings(); }
+                            }
+                            if !Tr.rtl: Button {
+                                text: Tr.t("Import");
+                                clicked => { root.import-settings(); }
                             }
                         }
                     }

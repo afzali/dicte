@@ -109,6 +109,13 @@ impl History {
         Ok(())
     }
 
+    /// When every dictation happened (seconds since the Unix epoch), newest first.
+    pub fn timestamps(&self) -> Result<Vec<i64>> {
+        let mut stmt = self.db.prepare("SELECT timestamp FROM entries ORDER BY timestamp DESC")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// (number of dictations, total words, total milliseconds spoken)
     pub fn totals(&self) -> Result<(i64, i64, i64)> {
         let mut stmt = self.db.prepare("SELECT text, duration_ms FROM entries")?;

@@ -1,5 +1,9 @@
 // The floating bar: a small always-on-top capsule that never takes the keyboard focus.
-// The application resizes the window to fit whatever the bar is showing.
+//
+// While idle it is only a thin glass line; with the mouse over it (the application tracks the
+// pointer and sets `hovered`) it grows to show the microphone, the language and a hint. The
+// application sizes and places the window; this file positions the pieces inside it, against
+// the screen edge the bar sits on (`at-top`, `align`).
 
 import { Theme, Tr, Icons, Icon } from "common.slint";
 
@@ -26,13 +30,44 @@ export component BarWindow inherits Window {
     in property <bool> partial-rtl;
     in property <string> lang;
     in property <string> message;
+    // The mouse is over the bar.
+    in property <bool> hovered;
+    // The bar sits at the top of the screen (bubbles open downwards).
+    in property <bool> at-top;
+    // 0: centred, 1: against the left edge, 2: against the right edge.
+    in property <int> align;
+    // The hover hint, split around the shortcut so the keys can stand out.
+    in property <string> hint-before;
+    in property <string> hint-keys;
+    in property <string> hint-after;
     callback clicked();
     callback lang-clicked();
     callback open-main();
 
     property <bool> active: state == 1 || state == 2;
+    property <bool> expanded: state == 0 && hovered;
     property <color> ink: #f2f3f7;
     property <color> faint: #9aa1b3;
+    property <color> glass: #14161ce0;
+    property <length> pad: 2px;
+    property <length> gap: 8px;
+
+    property <length> pill-w: active ? 258px
+        : state == 4 ? root.width - 2 * pad
+        : state == 3 ? 196px
+        : expanded ? 104px : 44px;
+    property <length> pill-h: active ? 46px : state == 3 || state == 4 ? 30px : expanded ? 28px : 8px;
+    property <length> pill-y: at-top ? pad : root.height - pill-h - pad;
+
+    // Left edge of something `w` wide, lined up with the side the bar is anchored to.
+    pure function x-for(w: length) -> length {
+        return align == 1 ? pad : align == 2 ? root.width - w - pad : (root.width - w) / 2;
+    }
+
+    // Top edge of a bubble `h` high: beside the pill, on the side away from the screen edge.
+    pure function bubble-y(h: length) -> length {
+        return at-top ? pill-y + pill-h + gap : pill-y - gap - h;
+    }
 
     title: "Dicte";
     no-frame: true;
@@ -40,159 +75,196 @@ export component BarWindow inherits Window {
     background: transparent;
     default-font-family: Theme.font;
     min-width: 20px;
-    min-height: 20px;
+    min-height: 8px;
 
-    VerticalLayout {
-        alignment: end;
-        spacing: 8px;
-        padding: 2px;
+    // Live text while dictating.
+    if root.active && root.partial != "": Rectangle {
+        width: min(458px, root.width - 2 * root.pad);
+        height: 78px;
+        x: root.x-for(self.width);
+        y: root.bubble-y(self.height);
+        border-radius: 16px;
+        background: root.glass;
+        border-width: 1px;
+        border-color: #ffffff24;
+        Text {
+            x: 16px;
+            width: parent.width - 32px;
+            height: parent.height;
+            text: root.partial;
+            color: root.ink;
+            font-size: 14px;
+            wrap: word-wrap;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-alignment: root.partial-rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+        }
+    }
 
-        if root.active && root.partial != "": Rectangle {
-            height: 78px;
-            border-radius: 16px;
-            background: #14161cf2;
-            border-width: 1px;
-            border-color: #ffffff24;
+    // How to start, shown while the mouse is over the idle bar.
+    if root.expanded: Rectangle {
+        width: min(hint-row.preferred-width + 28px, root.width - 2 * root.pad);
+        height: 34px;
+        x: root.x-for(self.width);
+        y: root.bubble-y(self.height);
+        border-radius: 17px;
+        background: root.glass;
+        border-width: 1px;
+        border-color: #ffffff2e;
+        hint-row := HorizontalLayout {
+            x: 14px;
+            width: parent.width - 28px;
+            alignment: center;
+            spacing: 5px;
+            // In a right-to-left language the parts read from the right.
             Text {
-                x: 16px;
-                width: parent.width - 32px;
-                height: parent.height;
-                text: root.partial;
+                text: Tr.rtl ? root.hint-after : root.hint-before;
                 color: root.ink;
-                font-size: 14px;
-                wrap: word-wrap;
-                overflow: elide;
+                font-size: 12.5px;
                 vertical-alignment: center;
-                horizontal-alignment: root.partial-rtl ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            }
+            Text {
+                text: root.hint-keys;
+                color: #c9bfff;
+                font-size: 12.5px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                text: Tr.rtl ? root.hint-before : root.hint-after;
+                color: root.ink;
+                font-size: 12.5px;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    pill := Rectangle {
+        width: root.pill-w;
+        height: root.pill-h;
+        x: root.x-for(self.width);
+        y: root.pill-y;
+        border-radius: self.height / 2;
+        background: root.state == 4 ? #2a1418f0 : root.glass;
+        border-width: 1px;
+        border-color: root.state == 4 ? #f0566a80
+            : root.state == 1 ? #7c6cf6a0
+            : root.expanded ? #ffffff40 : #ffffff59;
+
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                    root.open-main();
+                }
             }
         }
 
-        HorizontalLayout {
+        // Idle, mouse over it: the microphone and the dictation language.
+        if root.expanded: HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    d: Icons.mic;
+                    size: 15px;
+                    tint: root.ink;
+                }
+            }
+            Rectangle { }
+        }
+
+        if root.state == 3: HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 10px;
             alignment: center;
-            pill := Rectangle {
-                width: root.active ? 258px : root.state == 4 ? root.width - 4px : root.state == 3 ? 196px : 92px;
-                height: root.active ? 46px : 30px;
-                border-radius: self.height / 2;
-                background: root.state == 4 ? #2a1418 : #14161c;
-                border-width: 1px;
-                border-color: root.state == 4 ? #f0566a80 : root.state == 1 ? #7c6cf6a0 : #ffffff2e;
-
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.clicked(); }
-                    pointer-event(e) => {
-                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
-                            root.open-main();
-                        }
-                    }
+            VerticalLayout {
+                alignment: center;
+                Dots {
+                    tint: root.faint;
                 }
+            }
+            Text {
+                text: Tr.t("Loading model…");
+                color: root.faint;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+        }
 
-                // Idle: microphone and the dictation language.
-                if root.state == 0: HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 8px;
-                    spacing: 6px;
-                    VerticalLayout {
-                        alignment: center;
-                        Icon {
-                            d: Icons.mic;
-                            size: 15px;
-                            tint: root.faint;
-                        }
-                    }
-                    Rectangle { }
+        if root.state == 4: Text {
+            x: 16px;
+            width: parent.width - 32px;
+            text: root.message;
+            color: #ffb4bd;
+            font-size: 12px;
+            overflow: elide;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        // Listening: a level meter that moves with the voice.
+        if root.state == 1: HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 62px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 9px;
+                    height: 9px;
+                    border-radius: 4.5px;
+                    background: #f0566a;
+                    opacity: 0.55 + 0.45 * sin(animation-tick() / 3ms * 1deg);
                 }
-
-                if root.state == 3: HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    spacing: 10px;
-                    alignment: center;
-                    VerticalLayout {
-                        alignment: center;
-                        Dots {
-                            tint: root.faint;
-                        }
-                    }
-                    Text {
-                        text: Tr.t("Loading model…");
-                        color: root.faint;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                    }
-                }
-
-                if root.state == 4: Text {
-                    x: 16px;
-                    width: parent.width - 32px;
-                    text: root.message;
-                    color: #ffb4bd;
-                    font-size: 12px;
-                    overflow: elide;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                // Listening: a level meter that moves with the voice.
-                if root.state == 1: HorizontalLayout {
-                    padding-left: 18px;
-                    padding-right: 62px;
-                    spacing: 12px;
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 9px;
-                            height: 9px;
-                            border-radius: 4.5px;
-                            background: #f0566a;
-                            opacity: 0.55 + 0.45 * sin(animation-tick() / 3ms * 1deg);
-                        }
-                    }
-                    Rectangle {
-                        width: 19 * 6px;
-                        for i in 19: Rectangle {
-                            x: i * 6px;
-                            width: 3px;
-                            height: 4px + 26px * root.level * (0.45 + 0.55 * abs(sin(animation-tick() / 2.6ms * 1deg + i * 47deg)));
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 1.5px;
-                            background: #a79bff;
-                            animate height { duration: 70ms; }
-                        }
-                    }
-                }
-
-                if root.state == 2: HorizontalLayout {
-                    padding-right: 44px;
-                    alignment: center;
-                    VerticalLayout {
-                        alignment: center;
-                        Dots {
-                            tint: #a79bff;
-                        }
-                    }
-                }
-
-                // Language chip: click to switch.
-                if root.state != 3 && root.state != 4 && root.lang != "": Rectangle {
-                    x: parent.width - self.width - (root.active ? 9px : 5px);
+            }
+            Rectangle {
+                width: 19 * 6px;
+                for i in 19: Rectangle {
+                    x: i * 6px;
+                    width: 3px;
+                    height: 4px + 26px * root.level * (0.45 + 0.55 * abs(sin(animation-tick() / 2.6ms * 1deg + i * 47deg)));
                     y: (parent.height - self.height) / 2;
-                    width: max(34px, chip-text.preferred-width + 16px);
-                    height: root.active ? 28px : 20px;
-                    border-radius: self.height / 2;
-                    background: chip-touch.has-hover ? #7c6cf666 : #ffffff1a;
-                    animate background { duration: 120ms; }
-                    chip-text := Text {
-                        text: root.lang;
-                        color: root.ink;
-                        font-size: 11px;
-                        font-weight: 700;
-                    }
-                    chip-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.lang-clicked(); }
-                    }
+                    border-radius: 1.5px;
+                    background: #a79bff;
+                    animate height { duration: 70ms; }
                 }
+            }
+        }
+
+        if root.state == 2: HorizontalLayout {
+            padding-right: 44px;
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Dots {
+                    tint: #a79bff;
+                }
+            }
+        }
+
+        // Language chip: click to switch.
+        if (root.active || root.expanded) && root.lang != "": Rectangle {
+            x: parent.width - self.width - (root.active ? 9px : 4px);
+            y: (parent.height - self.height) / 2;
+            width: max(34px, chip-text.preferred-width + 16px);
+            height: root.active ? 28px : 20px;
+            border-radius: self.height / 2;
+            background: chip-touch.has-hover ? #7c6cf666 : #ffffff1a;
+            animate background { duration: 120ms; }
+            chip-text := Text {
+                text: root.lang;
+                color: root.ink;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            chip-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.lang-clicked(); }
             }
         }
     }
