@@ -117,6 +117,13 @@ impl History {
         Ok(())
     }
 
+    /// The text of every dictation (for learning the user's vocabulary).
+    pub fn all_texts(&self) -> Result<Vec<String>> {
+        let mut stmt = self.db.prepare("SELECT text FROM entries")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+    }
+
     /// The text of one dictation.
     pub fn text(&self, id: i64) -> Result<String> {
         Ok(self.db.query_row("SELECT text FROM entries WHERE id = ?1", params![id], |r| r.get(0))?)

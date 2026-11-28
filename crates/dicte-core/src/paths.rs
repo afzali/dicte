@@ -29,6 +29,11 @@ pub fn history_file() -> PathBuf {
     data_dir().join("history.sqlite")
 }
 
+/// Words learned from text files the user gave Dicte: one `word<TAB>count` per line.
+pub fn vocabulary_file() -> PathBuf {
+    data_dir().join("vocabulary.tsv")
+}
+
 /// Where downloaded models are saved: the first existing models folder, or a new `models`
 /// folder next to the executable.
 pub fn default_models_dir() -> PathBuf {

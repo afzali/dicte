@@ -180,6 +180,9 @@ pub struct WritingConfig {
     pub persian_punctuation: bool,
     /// ۰-۹ instead of 0-9 in Persian sentences.
     pub persian_digits: bool,
+    /// Suggest a likely word, from the user's own vocabulary, for each word the recogniser was
+    /// unsure of. Shown only; nothing is changed automatically.
+    pub suggestions: bool,
 }
 
 impl Default for WritingConfig {
@@ -190,6 +193,7 @@ impl Default for WritingConfig {
             suffix_zwnj: o.suffix_zwnj,
             persian_punctuation: o.persian_punctuation,
             persian_digits: o.persian_digits,
+            suggestions: true,
         }
     }
 }

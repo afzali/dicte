@@ -273,6 +273,9 @@ export component MainWindow inherits Window {
     in-out property <bool> suffix-zwnj;
     in-out property <bool> persian-punctuation;
     in-out property <bool> persian-digits;
+    in-out property <bool> suggestions;
+    in property <string> vocabulary-note;
+    callback learn-from-files();
     callback changed(string, int);
 
     // About
@@ -1024,6 +1027,22 @@ export component MainWindow inherits Window {
                             Toggle {
                                 on <=> root.persian-punctuation;
                                 toggled(v) => { root.changed("persian-punctuation", v ? 1 : 0); }
+                            }
+                        }
+                        Row {
+                            title: Tr.t("Suggest corrections");
+                            hint: Tr.t("For words the recogniser was unsure of, suggest the closest word you use, in History. Nothing is changed automatically.");
+                            Toggle {
+                                on <=> root.suggestions;
+                                toggled(v) => { root.changed("suggestions", v ? 1 : 0); }
+                            }
+                        }
+                        Row {
+                            title: Tr.t("Your vocabulary");
+                            hint: root.vocabulary-note != "" ? root.vocabulary-note : Tr.t("Suggestions come from words you use: your dictations and corrections, and text files you give Dicte, such as your own writing.");
+                            Button {
+                                text: Tr.t("Learn from files");
+                                clicked => { root.learn-from-files(); }
                             }
                         }
                         Row {

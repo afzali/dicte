@@ -7,8 +7,11 @@
 //!
 //! The Persian-specific steps run only on sentences written mostly in Persian script.
 
+mod lexicon;
 mod tables;
 mod verbs;
+
+pub use lexicon::{fold_word, words, Lexicon};
 
 pub use verbs::is_verb_form;
 

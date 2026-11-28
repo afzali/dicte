@@ -103,6 +103,8 @@ struct UiState {
 }
 
 struct App {
+    /// The user's vocabulary, for spelling suggestions.
+    lexicon: RefCell<dicte_text::Lexicon>,
     main: MainWindow,
     bar: BarWindow,
     shared: Arc<Shared>,
@@ -618,6 +620,12 @@ impl App {
     }
 
     fn apply_session_options(&self, config: &Config) {
+        {
+            let mut lexicon = self.lexicon.borrow_mut();
+            for k in config.all_keywords() {
+                lexicon.add_known(&k);
+            }
+        }
         self.dictation.set_options(
             SessionOptions {
                 languages: config.recognition.languages.clone(),
@@ -708,7 +716,17 @@ impl App {
                 let unsure = if e.uncertain.is_empty() {
                     String::new()
                 } else {
-                    format!("{}: {}", i18n.t("Check"), e.uncertain.join(if i18n.rtl() { "، " } else { ", " }))
+                    let lexicon = self.lexicon.borrow();
+                    let suggest = self.shared.config().writing.suggestions;
+                    let marked: Vec<String> = e
+                        .uncertain
+                        .iter()
+                        .map(|w| match lexicon.suggest(w).filter(|_| suggest) {
+                            Some(s) => format!("{w} ({s}?)"),
+                            None => w.clone(),
+                        })
+                        .collect();
+                    format!("{}: {}", i18n.t("Check"), marked.join(if i18n.rtl() { "، " } else { ", " }))
                 };
                 HistoryItem {
                     id: e.id as i32,
@@ -775,10 +793,79 @@ impl App {
             model: config.recognition.model,
             uncertain,
         };
+        self.lexicon.borrow_mut().learn_text(&entry.text);
         if let Err(e) = history.add(&entry) {
             log::error!("cannot store the dictation: {e:#}");
         }
         self.refresh_history();
+    }
+
+    /// Builds the vocabulary from everything the user dictated or corrected, the words learned
+    /// from their text files, the keywords and the dictionary.
+    fn rebuild_lexicon(&self) {
+        let config = self.shared.config();
+        let mut lexicon = dicte_text::Lexicon::new(2);
+        if let Some(history) = &self.history {
+            for text in history.all_texts().unwrap_or_default() {
+                lexicon.learn_text(&text);
+            }
+        }
+        if let Ok(saved) = std::fs::read_to_string(paths::vocabulary_file()) {
+            for line in saved.lines() {
+                if let Some((word, count)) = line.split_once('\t') {
+                    for _ in 0..count.trim().parse::<u32>().unwrap_or(1).min(50) {
+                        lexicon.learn_text(word);
+                    }
+                }
+            }
+        }
+        for k in config.all_keywords() {
+            lexicon.add_known(&k);
+        }
+        log::info!("vocabulary: {} words", lexicon.len());
+        *self.lexicon.borrow_mut() = lexicon;
+    }
+
+    /// Learns the words of text files the user picks (their own writing): saved in the data
+    /// folder, so they count from then on.
+    fn learn_from_files(&self) {
+        let Some(files) = rfd::FileDialog::new()
+            .set_title(self.tr("Learn words from your texts"))
+            .add_filter(self.tr("Text"), &["txt", "md"])
+            .pick_files()
+        else {
+            return;
+        };
+        let mut counts: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+        if let Ok(saved) = std::fs::read_to_string(paths::vocabulary_file()) {
+            for line in saved.lines() {
+                if let Some((w, n)) = line.split_once('\t') {
+                    counts.insert(w.to_string(), n.trim().parse().unwrap_or(1));
+                }
+            }
+        }
+        let before = counts.len();
+        for file in &files {
+            let Ok(text) = std::fs::read_to_string(file) else { continue };
+            let text = dicte_text::normalize(&text, &self.shared.config().writing.options());
+            for w in dicte_text::words(&text) {
+                *counts.entry(w.to_string()).or_insert(0) += 1;
+            }
+        }
+        let mut lines: Vec<(String, u32)> = counts.into_iter().collect();
+        lines.sort_by(|a, b| b.1.cmp(&a.1));
+        lines.truncate(50_000);
+        let body: String = lines.iter().map(|(w, n)| format!("{w}\t{n}\n")).collect();
+        let _ = std::fs::create_dir_all(paths::data_dir());
+        let note = match std::fs::write(paths::vocabulary_file(), body) {
+            Ok(()) => {
+                self.rebuild_lexicon();
+                let i18n = self.i18n.borrow();
+                i18n.digits(&i18n.t("{new} new words learned; {total} in your vocabulary.").replace("{new}", &(lines.len().saturating_sub(before)).to_string()).replace("{total}", &self.lexicon.borrow().len().to_string()))
+            }
+            Err(e) => format!("{e:#}"),
+        };
+        self.main.set_vocabulary_note(note.into());
     }
 
     /// Shows the first correction waiting to be offered as a dictionary rule, or hides the offer.
@@ -801,6 +888,8 @@ impl App {
             log::error!("cannot save the correction: {e:#}");
             return;
         }
+        // what the user wrote themselves is known straight away
+        self.lexicon.borrow_mut().add_known(&text);
         let config = self.shared.config();
         let fresh: Vec<(String, String)> = text::corrections(&before, &text)
             .into_iter()
@@ -929,6 +1018,7 @@ impl App {
         m.set_suffix_zwnj(config.writing.suffix_zwnj);
         m.set_persian_punctuation(config.writing.persian_punctuation);
         m.set_persian_digits(config.writing.persian_digits);
+        m.set_suggestions(config.writing.suggestions);
         drop(st);
         drop(i18n);
         self.bar.set_lang(self.bar_language_label().into());
@@ -1085,6 +1175,10 @@ impl App {
             }
             "persian-digits" => {
                 self.update_config(|c| c.writing.persian_digits = on);
+            }
+            "suggestions" => {
+                self.update_config(|c| c.writing.suggestions = on);
+                self.refresh_history();
             }
             other => log::warn!("unknown setting {other}"),
         }
@@ -1273,6 +1367,10 @@ impl App {
             app.apply_session_options(&config);
             app.refresh_rules();
         }));
+        m.on_learn_from_files(with_app!(|app| {
+            app.learn_from_files();
+            app.refresh_history();
+        }));
         m.on_export_settings(with_app!(|app| { app.export_settings() }));
         m.on_import_settings(with_app!(|app| { app.import_settings() }));
         m.on_open_data_dir(|| {
@@ -1401,6 +1499,7 @@ fn main() -> anyhow::Result<()> {
     main.set_models_dir(paths::model_dirs().first().map(|d| d.display().to_string()).unwrap_or_default().into());
 
     let app = Rc::new(App {
+        lexicon: RefCell::new(dicte_text::Lexicon::new(2)),
         main,
         bar,
         shared: shared.clone(),
@@ -1431,6 +1530,7 @@ fn main() -> anyhow::Result<()> {
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
     app.connect();
+    app.rebuild_lexicon();
     app.apply_theme();
     app.apply_language();
     app.refresh_rules();
