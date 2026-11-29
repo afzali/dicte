@@ -7,7 +7,8 @@ Speak instead of typing, in any application. Fully offline.
 Hold a shortcut (Ctrl + Win by default), talk, release: the text appears wherever your cursor
 is: a browser, an editor, a chat window. Recognition runs on your own CPU with a ~30 MB model.
 Nothing you say leaves the computer and no account is needed. The only time Dicte goes online
-is when you ask it to download another speech model.
+is when you ask it to download another model (a speech model, or the speaker recognition models
+if they are missing).
 
 ## Features
 
@@ -38,9 +39,10 @@ is when you ask it to download another speech model.
   name.
 - Only my voice: while you dictate, the words of other people nearby are left out (normal or
   strict). It cannot separate two people speaking at the same moment.
-- Nine speech models covering 15 languages: pick one in Settings and it is downloaded on the
-  spot. The interface is translatable too.
-  English and Persian are included, with right-to-left layout.
+- Speech models: Korsi, an English + Persian model fine-tuned for Dicte, comes with the app and
+  is the default. Nine more TinyASR models cover 15 languages: pick one in Settings and it is
+  downloaded on the spot.
+- The interface is translatable; English and Persian are included, with right-to-left layout.
 - Portable: one executable plus a `models` folder. Settings and history live in `data` next to it.
 - Optionally starts with Windows, quietly in the background.
 - Export your settings and dictionary to a file and import them on another computer.
@@ -84,20 +86,23 @@ as administrator unless it runs as administrator too.
 Dicte uses [TinyASR](https://github.com/dkaraush/tinyasr) models. The `models` folder next to the
 executable (or at the repository root when developing) needs:
 
-- one recogniser, e.g. `en-fa.tzf.gz` (English + Persian). TinyASR also publishes Arabic,
-  Russian/Ukrainian, Spanish/Italian/Portuguese, French/German, Chinese, Indonesian/Malay, Khmer
-  and Uzbek models.
+- one recogniser. The downloads include `en-fa-korsi-v4.tzf.gz` (**Korsi**: English + Persian,
+  fine-tuned from TinyASR's `en-fa`), which is used whenever no other model was chosen. TinyASR
+  itself publishes `en-fa` and Arabic, Russian/Ukrainian, Spanish/Italian/Portuguese,
+  French/German, Chinese, Indonesian/Malay, Khmer and Uzbek models.
 - `silero_vad.onnx.gz`
 
-The desktop app lists every TinyASR model under Settings → Speech model and downloads the one
-you pick (about 30 MB, straight from the TinyASR repository; `HTTPS_PROXY` is honoured). You can
-also copy files into the folder by hand: they come from the `models` folder of the TinyASR
-repository and may stay gzipped. On Android the model is bundled with the app for now.
+The desktop app lists the models it finds and every TinyASR model under Settings → Speech model,
+and downloads the one you pick (about 30 MB, straight from the TinyASR repository; `HTTPS_PROXY`
+is honoured). Korsi is not in TinyASR's repository, so it comes only with Dicte's downloads. You
+can also copy model files into the folder by hand; they may stay gzipped. On Android the app
+packs one model (Korsi; `build-native.ps1 -Model <id>` packs another).
 
 Telling voices apart uses the [polyvoice](https://github.com/ekhodzitsky/polyvoice) models
-(WeSpeaker ResNet34 and pyannote segmentation, INT8, about 9 MB). Settings → Your voice downloads
-them into `models/speaker`. They run on this computer like everything else; your voice is kept
-only as a voice signature (`data/voiceprint.bin`), never as a recording.
+(WeSpeaker ResNet34 and pyannote segmentation, INT8, about 9 MB) in `models/speaker`. They come
+with both downloads; if they are missing, Settings → Your voice downloads them. They run on this
+computer like everything else; your voice is kept only as a voice signature
+(`data/voiceprint.bin`), never as a recording.
 
 ## Building
 
@@ -124,16 +129,16 @@ speaking.
 
 | Path | What it is |
 |---|---|
-| `crates/dicte-core` | Engine interface, microphone capture, resampling, file transcription, settings, history. No OS-specific code. |
+| `crates/dicte-core` | Engine interface, microphone capture, resampling, file transcription, transcripts (text, Markdown, nepi JSON), playing a recording back, settings, history. No OS-specific code. |
 | `crates/dicte-text` | Persian normalisation (half-spaces, letters, punctuation, digits) and the learned vocabulary with spelling suggestions. No dependencies; builds for WebAssembly. |
 | `crates/dicte-speaker` | Who is speaking: the user's voiceprint, the live "only my voice" filter, speaker labels for recordings (polyvoice). |
 | `crates/dicte-engine-tinyasr` | The TinyASR backend. Another local model is another crate implementing `dicte_core::engine::Engine`. |
 | `crates/dicte-platform` | Global shortcut, inserting text into the focused field, overlay window. One module per operating system. |
 | `crates/dicte-desktop` | The desktop application: Slint interface, tray icon, translations (`locales/*.toml`). |
-| `crates/dicte-cli` | Command-line transcription of a WAV file or the microphone. |
-| `crates/dicte-android` | The recogniser exposed to Android through JNI. |
-| `android/` | The Android app: a voice keyboard written in Kotlin. |
-| `vendor/tinyasr` | TinyASR source, unmodified. |
+| `crates/dicte-cli` | Command line: transcribe a WAV file, the microphone or any audio file (with speakers), and try "only my voice" on a recording. |
+| `crates/dicte-android` | The recogniser, speakers and file transcription exposed to Android through JNI. |
+| `android/` | The Android app (Kotlin): the voice keyboard, transcribing recordings, transcripts. |
+| `vendor/tinyasr` | TinyASR source with Dicte's additions (keyword biasing, word confidence), marked "Dicte" in the code. |
 
 ## Translating
 
@@ -148,6 +153,9 @@ rebuilding, or add it to `BUILT_IN` in `crates/dicte-desktop/src/i18n.rs` to shi
 
 ## License
 
-GPL-3.0-or-later, as required by TinyASR and its models. Voice activity detection is
-[Silero VAD](https://github.com/snakers4/silero-vad) (MIT). The interface typeface is
-[Vazirmatn](https://github.com/rastikerdar/vazirmatn) (SIL Open Font License).
+GPL-3.0-or-later, as required by TinyASR and its models (Korsi too, as a fine-tuned TinyASR
+model). Voice activity detection is [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
+Speaker recognition is [polyvoice](https://github.com/ekhodzitsky/polyvoice) (MIT); its models are
+WeSpeaker ResNet34 (Apache-2.0), pyannote segmentation (MIT) and VBx PLDA parameters (CC-BY-4.0).
+The interface typeface is [Vazirmatn](https://github.com/rastikerdar/vazirmatn) (SIL Open Font
+License).
