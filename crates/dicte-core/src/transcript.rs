@@ -79,6 +79,14 @@ pub fn replace_word(text: &str, from: &str, to: &str) -> (String, usize) {
     (out, count)
 }
 
+/// A sentence of a paragraph with its own time, so a player (nepi) can jump to it and play it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sentence {
+    pub start: f32,
+    pub end: f32,
+    pub text: String,
+}
+
 /// A paragraph of a transcript.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Paragraph {
@@ -92,6 +100,31 @@ pub struct Paragraph {
     /// Words the recogniser was unsure of, in order, with a suggested spelling.
     #[serde(default)]
     pub check: Vec<Check>,
+    /// The sentences the paragraph is made of, joined by a space into `text`. Empty in
+    /// transcripts saved before 0.5.1; once `text` is edited they no longer add up to it and
+    /// are ignored (the paragraph then counts as one sentence).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sentences: Vec<Sentence>,
+}
+
+impl Paragraph {
+    /// Byte ranges of `text` with their times: the sentences if they still add up to the
+    /// text, otherwise the whole paragraph.
+    pub fn timed_parts(&self) -> Vec<(usize, usize, f32, f32)> {
+        let joined = self.sentences.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+        if self.sentences.is_empty() || joined != self.text {
+            return vec![(0, self.text.len(), self.start, self.end.max(self.start))];
+        }
+        let mut at = 0;
+        self.sentences
+            .iter()
+            .map(|s| {
+                let part = (at, at + s.text.len(), s.start, s.end.max(s.start));
+                at += s.text.len() + 1;
+                part
+            })
+            .collect()
+    }
 }
 
 /// How paragraphs are lined up on screen.
@@ -132,14 +165,23 @@ pub fn paragraphs(lines: &[Line]) -> Vec<Paragraph> {
             None => false,
             Some(p) => line.speaker == p.speaker && line.start - p.end <= PARAGRAPH_PAUSE && line.start - p.start < PARAGRAPH_LENGTH,
         };
+        let sentence = Sentence { start: line.start, end: line.end, text: line.text.clone() };
         if join {
             let p = out.last_mut().unwrap();
             p.text.push(' ');
             p.text.push_str(&line.text);
             p.end = line.end;
             p.check.extend(line.check.iter().cloned());
+            p.sentences.push(sentence);
         } else {
-            out.push(Paragraph { start: line.start, end: line.end, speaker: line.speaker, text: line.text.clone(), check: line.check.clone() });
+            out.push(Paragraph {
+                start: line.start,
+                end: line.end,
+                speaker: line.speaker,
+                text: line.text.clone(),
+                check: line.check.clone(),
+                sentences: vec![sentence],
+            });
         }
     }
     out
@@ -172,30 +214,69 @@ pub fn time_label(seconds: f32, persian_digits: bool) -> String {
     }
 }
 
+/// Where the words to check sit in `text`, in order: (byte start, byte end, index into
+/// `check`). Each is the next whole-word occurrence after the previous one, since the words come
+/// in sentence order; a word that is no longer there is skipped.
+pub fn find_checks(text: &str, check: &[Check]) -> Vec<(usize, usize, usize)> {
+    let is_letter = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '\u{200c}');
+    let mut out = Vec::new();
+    let mut from = 0usize;
+    for (i, c) in check.iter().enumerate() {
+        if c.word.is_empty() {
+            continue;
+        }
+        let found = text[from..].match_indices(c.word.as_str()).map(|(p, _)| p + from).find(|&p| {
+            !is_letter(text[..p].chars().next_back()) && !is_letter(text[p + c.word.len()..].chars().next())
+        });
+        let Some(pos) = found else { continue };
+        out.push((pos, pos + c.word.len(), i));
+        from = pos + c.word.len();
+    }
+    out
+}
+
 /// Marks the words to check in a paragraph: «خوم» → «خوم (خون؟)», or «خوم (؟)» without a
 /// suggestion.
 pub fn mark(text: &str, check: &[Check], markdown: bool) -> String {
-    let mut text = text.to_string();
-    let mut from = 0usize;
-    for Check { word, suggestion, .. } in check {
-        // the next whole-word occurrence (the words come in sentence order)
-        let is_letter = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '\u{200c}');
-        let found = text[from..].match_indices(word.as_str()).map(|(p, _)| p + from).find(|&p| {
-            !is_letter(text[..p].chars().next_back()) && !is_letter(text[p + word.len()..].chars().next())
-        });
-        let Some(pos) = found else { continue };
-        let end = pos + word.len();
+    let mut out = String::with_capacity(text.len() + check.len() * 8);
+    let mut rest = 0;
+    for (_, end, i) in find_checks(text, check) {
+        let Check { word, suggestion, .. } = &check[i];
         let persian = word.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
         let q = if persian { "؟" } else { "?" };
         let note = match suggestion {
             Some(s) => format!("{s}{q}"),
             None => q.to_string(),
         };
-        let note = if markdown { format!(" *({note})*") } else { format!(" ({note})") };
-        text.insert_str(end, &note);
-        from = end + note.len();
+        out.push_str(&text[rest..end]);
+        out.push_str(&if markdown { format!(" *({note})*") } else { format!(" ({note})") });
+        rest = end;
     }
-    text
+    out.push_str(&text[rest..]);
+    out
+}
+
+/// A word to check as nepi markup. With a suggestion it is one of nepi's review suggestions
+/// (`data-nepi-fix="suggest"`, the same mark its AI proofreading and "reconcile with human
+/// transcripts" use), so it shows in the review panel and can be accepted or rejected there; the
+/// text stays the recognised word until then. Without a suggestion it is
+/// `<span class="nepi-uncertain">`. Both carry how sure the recogniser was in `data-conf` (0..1).
+fn nepi_check(word: &str, c: &Check, id: &str) -> String {
+    let conf = c.confidence.map_or(String::new(), |x| format!(" data-conf=\"{:.2}\"", x.clamp(0.0, 1.0)));
+    match &c.suggestion {
+        Some(to) => {
+            let why = match c.confidence {
+                Some(x) => format!("دیکته مطمئن نبود (اطمینان {}٪)", persian_digits(&format!("{:.0}", x.clamp(0.0, 1.0) * 100.0))),
+                None => "دیکته مطمئن نبود".to_string(),
+            };
+            format!(
+                "<span data-nepi-fix=\"suggest\" data-fix-id=\"{id}\" data-fix-to=\"{}\" data-fix-why=\"{why}\" data-fix-kind=\"asr\"{conf}>{}</span>",
+                escape_html(to),
+                escape_html(word)
+            )
+        }
+        None => format!("<span class=\"nepi-uncertain\"{conf}>{}</span>", escape_html(word)),
+    }
 }
 
 impl Transcript {
@@ -237,17 +318,23 @@ impl Transcript {
     }
 
     /// The transcript as a book for nepi: its backup format (`meta` + `data`) with one book,
-    /// which nepi's "import data" adds to the library without touching anything else.
+    /// which nepi's "import data" adds to the library without touching anything else. The markup
+    /// is the one nepi's own audio import makes:
     ///
-    /// * Each paragraph is `<p class="nepi-paragraph" data-speaker="…">`, like nepi's own
-    ///   audio import.
-    /// * With time stamps, the text sits in `<span data-audio="start-end" data-audio-at="۰:۱۲">`,
-    ///   the markup nepi uses for time labels and playing a recording back.
-    /// * With speaker names, the name also opens the paragraph in bold.
-    /// * `data.dicteTranscript` carries the whole transcript (speakers, paragraph times) for a
-    ///   nepi that wants more; nepi ignores what it does not know.
+    /// * Each paragraph is `<p class="nepi-paragraph" data-speaker="…" data-speaker-index="…">`
+    ///   whenever the speakers were told apart, whether or not the names are shown.
+    /// * With speaker names shown, the paragraph opens with `<strong class="nepi-speaker">name:</strong>`,
+    ///   the "name:" label nepi's "reconcile with human transcripts" reads to map «گوینده ۱» to
+    ///   the name in a human transcript.
+    /// * Each sentence is `<span data-audio="start-end">`, for jumping to it and playing it
+    ///   back; with time stamps the paragraph's first span also has `data-audio-at="۰:۱۲"`, the
+    ///   time label nepi shows beside the paragraph.
+    /// * With marks, the words to check are nepi review marks with their confidence
+    ///   ([`nepi_check`]), never «(؟)» in the text.
+    /// * `data.dicteTranscript` carries the whole transcript (speakers, sentence times, words to
+    ///   check) for a nepi that wants more; nepi ignores what it does not know.
     ///
-    /// `generator` names the app (e.g. "Dicte 0.4.1").
+    /// `generator` names the app (e.g. "Dicte 0.5.1").
     pub fn to_nepi_json(&self, layout: &Layout, generator: &str) -> String {
         use serde_json::json;
         let created = iso_time(self.created);
@@ -258,15 +345,22 @@ impl Transcript {
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let text = if layout.marks { mark(&p.text, &p.check, false) } else { p.text.clone() };
-                let mut inner = escape_html(&text);
-                if layout.timestamps {
-                    inner = format!(
-                        "<span data-audio=\"{:.1}-{:.1}\" data-audio-at=\"{}\">{inner}</span>",
-                        p.start,
-                        p.end.max(p.start),
-                        nepi_clock(p.start)
-                    );
+                let checks = if layout.marks { find_checks(&p.text, &p.check) } else { Vec::new() };
+                let mut inner = String::new();
+                for (k, (a, b, start, end)) in p.timed_parts().into_iter().enumerate() {
+                    if k > 0 {
+                        inner.push(' ');
+                    }
+                    let label = if k == 0 && layout.timestamps { format!(" data-audio-at=\"{}\"", nepi_clock(start)) } else { String::new() };
+                    inner.push_str(&format!("<span data-audio=\"{start:.1}-{end:.1}\"{label}>"));
+                    let mut at = a;
+                    for &(ca, cb, ci) in checks.iter().filter(|&&(ca, cb, _)| ca >= a && cb <= b) {
+                        inner.push_str(&escape_html(&p.text[at..ca]));
+                        inner.push_str(&nepi_check(&p.text[ca..cb], &p.check[ci], &format!("dicte-{}-{}", i + 1, ci + 1)));
+                        at = cb;
+                    }
+                    inner.push_str(&escape_html(&p.text[at..b]));
+                    inner.push_str("</span>");
                 }
                 let name = self.speaker_name(p.speaker);
                 if speakers && !name.is_empty() {
@@ -334,8 +428,11 @@ fn escape_html(text: &str) -> String {
 fn nepi_clock(seconds: f32) -> String {
     let s = seconds.max(0.0) as u64;
     let (h, m, sec) = (s / 3600, s / 60 % 60, s % 60);
-    let label = if h > 0 { format!("{h}:{m:02}:{sec:02}") } else { format!("{m}:{sec:02}") };
-    label.chars().map(|c| c.to_digit(10).map_or(c, |d| char::from_u32('۰' as u32 + d).unwrap_or(c))).collect()
+    persian_digits(&if h > 0 { format!("{h}:{m:02}:{sec:02}") } else { format!("{m}:{sec:02}") })
+}
+
+fn persian_digits(text: &str) -> String {
+    text.chars().map(|c| c.to_digit(10).map_or(c, |d| char::from_u32('۰' as u32 + d).unwrap_or(c))).collect()
 }
 
 /// Seconds since the Unix epoch as an ISO 8601 UTC time ("2026-11-28T14:19:05.000Z").
@@ -403,7 +500,7 @@ mod tests {
         assert_eq!(mark("فشار خوم بالاست و دکتر آمد.", &check, false), "فشار خوم (خون؟) بالاست و دکتر (؟) آمد.");
         assert_eq!(mark("فشار خوم بالاست و دکتر آمد.", &check, true), "فشار خوم *(خون؟)* بالاست و دکتر *(؟)* آمد.");
         let t = Transcript {
-            paragraphs: vec![Paragraph { start: 0.0, end: 1.0, speaker: None, text: "فشار خوم بالاست".into(), check: check.clone() }],
+            paragraphs: vec![Paragraph { start: 0.0, end: 1.0, speaker: None, text: "فشار خوم بالاست".into(), check: check.clone(), sentences: vec![] }],
             ..Default::default()
         };
         assert_eq!(t.write(&Layout { marks: false, ..layout() }), "فشار خوم بالاست\n");
@@ -422,8 +519,8 @@ mod tests {
             created: 1_795_860_000,
             duration: 75.0,
             paragraphs: vec![
-                Paragraph { start: 0.0, end: 4.2, speaker: Some(0), text: "سلام <دوستان> & همه".into(), check: vec![] },
-                Paragraph { start: 61.0, end: 63.5, speaker: Some(1), text: "خوش آمدید".into(), check: vec![] },
+                Paragraph { start: 0.0, end: 4.2, speaker: Some(0), text: "سلام <دوستان> & همه".into(), check: vec![], sentences: vec![] },
+                Paragraph { start: 61.0, end: 63.5, speaker: Some(1), text: "خوش آمدید".into(), check: vec![], sentences: vec![] },
             ],
             speakers: vec!["من".into(), "سارا".into()],
             me: Some(0),
@@ -445,7 +542,42 @@ mod tests {
         // plain: no times, no visible names, the speaker still in an attribute
         let plain = Layout { timestamps: false, speakers: false, ..full };
         let v: serde_json::Value = serde_json::from_str(&t.to_nepi_json(&plain, "Dicte")).unwrap();
-        assert_eq!(v["data"]["paragraphs"][1]["content"], "<p class=\"nepi-paragraph\" data-speaker=\"سارا\" data-speaker-index=\"1\">خوش آمدید</p>");
+        assert_eq!(
+            v["data"]["paragraphs"][1]["content"],
+            "<p class=\"nepi-paragraph\" data-speaker=\"سارا\" data-speaker-index=\"1\"><span data-audio=\"61.0-63.5\">خوش آمدید</span></p>"
+        );
+    }
+
+    #[test]
+    fn nepi_gets_a_span_per_sentence_and_review_marks() {
+        let lines = [
+            Line { start: 10.0, end: 12.5, text: "فشار خوم بالاست.".into(), speaker: Some(1), check: vec![Check::new("خوم", Some("خون".into()), Some(0.31))] },
+            Line { start: 12.9, end: 15.0, text: "دکتر آمد.".into(), speaker: Some(1), check: vec![Check::new("دکتر", None, Some(0.2))] },
+        ];
+        let t = Transcript { paragraphs: paragraphs(&lines), speakers: vec!["من".into(), "گوینده ۱".into()], ..Default::default() };
+        assert_eq!(t.paragraphs.len(), 1);
+        let full = Layout { timestamps: true, speakers: true, marks: true, markdown: false, persian_digits: false };
+        let v: serde_json::Value = serde_json::from_str(&t.to_nepi_json(&full, "Dicte")).unwrap();
+        assert_eq!(
+            v["data"]["paragraphs"][0]["content"],
+            "<p class=\"nepi-paragraph\" data-speaker=\"گوینده ۱\" data-speaker-index=\"1\"><strong class=\"nepi-speaker\">گوینده ۱:</strong> <span data-audio=\"10.0-12.5\" data-audio-at=\"۰:۱۰\">فشار <span data-nepi-fix=\"suggest\" data-fix-id=\"dicte-1-1\" data-fix-to=\"خون\" data-fix-why=\"دیکته مطمئن نبود (اطمینان ۳۱٪)\" data-fix-kind=\"asr\" data-conf=\"0.31\">خوم</span> بالاست.</span> <span data-audio=\"12.9-15.0\"><span class=\"nepi-uncertain\" data-conf=\"0.20\">دکتر</span> آمد.</span></p>"
+        );
+        assert!((v["data"]["dicteTranscript"]["paragraphs"][0]["sentences"][1]["start"].as_f64().unwrap() - 12.9).abs() < 1e-3);
+        // without marks: clean text, still timed by sentence
+        let clean = Layout { marks: false, timestamps: false, ..full };
+        let v: serde_json::Value = serde_json::from_str(&t.to_nepi_json(&clean, "Dicte")).unwrap();
+        assert!(v["data"]["paragraphs"][0]["content"].as_str().unwrap().ends_with(
+            "<span data-audio=\"10.0-12.5\">فشار خوم بالاست.</span> <span data-audio=\"12.9-15.0\">دکتر آمد.</span></p>"
+        ));
+    }
+
+    #[test]
+    fn an_edited_paragraph_is_one_sentence() {
+        let lines = [line(0.0, 1.0, "One.", None), line(1.2, 2.0, "Two.", None)];
+        let mut p = paragraphs(&lines).remove(0);
+        assert_eq!(p.timed_parts(), vec![(0, 4, 0.0, 1.0), (5, 9, 1.2, 2.0)]);
+        p.text = "One, two.".into();
+        assert_eq!(p.timed_parts(), vec![(0, 9, 0.0, 2.0)]);
     }
 
     #[test]
@@ -468,7 +600,7 @@ mod tests {
     fn round_trips_through_json() {
         let t = Transcript {
             title: "a.mp3".into(),
-            paragraphs: vec![Paragraph { start: 1.0, end: 2.0, speaker: Some(0), text: "hi".into(), check: vec![Check::new("hi", None, Some(0.3))] }],
+            paragraphs: vec![Paragraph { start: 1.0, end: 2.0, speaker: Some(0), text: "hi".into(), check: vec![Check::new("hi", None, Some(0.3))], sentences: vec![Sentence { start: 1.0, end: 2.0, text: "hi".into() }] }],
             speakers: vec!["Me".into()],
             me: Some(0),
             ..Default::default()

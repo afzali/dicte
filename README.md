@@ -30,7 +30,8 @@ if they are missing).
   the background on several threads. Transcripts are kept in a list until you delete them; open
   one to read it right-to-left or left-to-right, play the recording back paragraph by paragraph,
   correct paragraphs, and export it as text, Markdown or a JSON book for nepi (imported with
-  nepi's "import data"; times and speaker names included), with or without time stamps.
+  nepi's "import data"; each sentence with its time, each paragraph with its speaker, and the
+  words to check as nepi review suggestions with their confidence), with or without time stamps.
 - Correcting a transcript: the words the recogniser was unsure of are listed with a suggestion or
   how sure it was; fix any word in one paragraph or everywhere, and add the fix to the dictionary
   so later dictations get it right.

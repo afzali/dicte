@@ -1182,7 +1182,7 @@ dependencies = [
 
 [[package]]
 name = "dicte-android"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "dicte-core",
@@ -1194,7 +1194,7 @@ dependencies = [
 
 [[package]]
 name = "dicte-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "dicte-core",
@@ -1205,7 +1205,7 @@ dependencies = [
 
 [[package]]
 name = "dicte-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "cpal",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "dicte-desktop"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1244,7 +1244,7 @@ dependencies = [
 
 [[package]]
 name = "dicte-engine-tinyasr"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "dicte-core",
@@ -1256,7 +1256,7 @@ dependencies = [
 
 [[package]]
 name = "dicte-platform"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1266,7 +1266,7 @@ dependencies = [
 
 [[package]]
 name = "dicte-speaker"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "log",
@@ -1277,7 +1277,7 @@ dependencies = [
 
 [[package]]
 name = "dicte-text"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "digest"

@@ -287,7 +287,7 @@ mod tests {
         use crate::transcript::Paragraph;
         let h = History::in_memory().unwrap();
         let mut t = Transcript { title: "a.mp3".into(), created: 5, duration: 61.0, ..Default::default() };
-        t.paragraphs.push(Paragraph { start: 0.0, end: 2.0, speaker: None, text: "hello".into(), check: Vec::new() });
+        t.paragraphs.push(Paragraph { start: 0.0, end: 2.0, speaker: None, text: "hello".into(), check: Vec::new(), sentences: Vec::new() });
         let id = h.add_transcript(&t).unwrap();
         h.add_transcript(&Transcript { title: "b.mp3".into(), created: 9, ..Default::default() }).unwrap();
         let all = h.transcripts().unwrap();
