@@ -160,12 +160,46 @@ pub struct FilesConfig {
     pub mark_uncertain: bool,
     /// Tell the speakers apart: "Speaker 1", "Speaker 2"... (and the user, by their voice).
     pub speakers: bool,
+    /// The spoken language of files, apart from dictation's: None for the default
+    /// ([`FilesConfig::languages`]), "" for automatic, or a language code.
+    pub language: Option<String>,
 }
 
 impl Default for FilesConfig {
     fn default() -> Self {
-        Self { workers: 0, timestamps: true, mark_uncertain: false, speakers: true }
+        Self { workers: 0, timestamps: true, mark_uncertain: false, speakers: true, language: None }
     }
+}
+
+/// The language a recording is in when the user has not said: Persian, which most of Dicte's
+/// recordings are, if the model knows it.
+pub const FILE_LANGUAGE: &str = "fa";
+
+impl FilesConfig {
+    /// The languages to recognise a file in, given the model's codes and dictation's setting.
+    /// Unlike dictation, files default to one language ([`FILE_LANGUAGE`]) rather than
+    /// automatic: with several, every sentence is decoded once per language, which is slower,
+    /// and a short quiet sentence can lose to an empty reading in the other language and drop
+    /// out. Without that language in the model, files follow dictation. A chosen code the model
+    /// does not have is matched by its base language ("fa" for "fa-IR") or else left out.
+    pub fn languages(&self, model: &[String], dictation: &[String]) -> Vec<String> {
+        match self.language.as_deref() {
+            Some("") => Vec::new(),
+            Some(code) => match_language(code, model).map_or_else(Vec::new, |c| vec![c]),
+            None => match_language(FILE_LANGUAGE, model).map_or_else(|| dictation.to_vec(), |c| vec![c]),
+        }
+    }
+
+    /// Where the choice sits among "automatic" (0) and the model's codes (1..).
+    pub fn language_index(&self, model: &[String], dictation: &[String]) -> usize {
+        self.languages(model, dictation).first().and_then(|c| model.iter().position(|m| m == c)).map_or(0, |i| i + 1)
+    }
+}
+
+/// The model's code for `code`: the same, or the first with the same base language.
+fn match_language(code: &str, model: &[String]) -> Option<String> {
+    let base = |c: &str| c.split(['-', '_']).next().unwrap_or(c).to_ascii_lowercase();
+    model.iter().find(|m| m.as_str() == code).or_else(|| model.iter().find(|m| base(m) == base(code))).cloned()
 }
 
 /// The user's voice: telling it from other people's.
@@ -182,12 +216,18 @@ pub struct VoiceConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HistoryConfig {
+    /// Keep dictations and file transcripts. Off: a transcript is only kept while it is open.
     pub enabled: bool,
+    /// The most space file transcripts may take (MB); past it the oldest are deleted.
+    pub transcripts_mb: u32,
 }
+
+/// [`HistoryConfig::transcripts_mb`] by default: about a hundred two-hour meetings.
+pub const TRANSCRIPTS_MB: u32 = 100;
 
 impl Default for HistoryConfig {
     fn default() -> Self {
-        Self { enabled: true }
+        Self { enabled: true, transcripts_mb: TRANSCRIPTS_MB }
     }
 }
 
@@ -299,5 +339,25 @@ mod tests {
         let c: Config = toml::from_str("[ui]\nlanguage = \"fa\"\n").unwrap();
         assert_eq!(c.ui.language, "fa");
         assert_eq!(c.hotkey, HotkeyConfig::default());
+    }
+
+    #[test]
+    fn files_default_to_persian_when_the_model_has_it() {
+        let model = vec!["en".to_string(), "fa".to_string()];
+        let mut f = FilesConfig::default();
+        assert_eq!(f.languages(&model, &[]), vec!["fa"]);
+        assert_eq!(f.language_index(&model, &[]), 2);
+        // a model without Persian: as dictation
+        assert_eq!(f.languages(&["en".into(), "ru".into()], &["ru".into()]), vec!["ru"]);
+        f.language = Some(String::new());
+        assert!(f.languages(&model, &["fa".into()]).is_empty());
+        assert_eq!(f.language_index(&model, &[]), 0);
+        f.language = Some("en".into());
+        assert_eq!(f.languages(&model, &[]), vec!["en"]);
+        // matched by base language
+        f.language = Some("fa".into());
+        assert_eq!(f.languages(&["fa-IR".into()], &[]), vec!["fa-IR"]);
+        f.language = Some("de".into());
+        assert!(f.languages(&model, &[]).is_empty());
     }
 }

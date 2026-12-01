@@ -43,6 +43,12 @@ object Native {
     /** Turns a reading into the user's voiceprint at [path]; returns `consistency<TAB>seconds`. Throws when too little speech was heard. */
     external fun enroll(samples: ShortArray, length: Int, path: String): String
 
+    /**
+     * The languages to transcribe a file in, comma separated (empty: automatic). [choice]: "*" for
+     * the default (Persian if the model has it, otherwise [dictation]), "" for automatic, or a code.
+     */
+    external fun fileLanguages(engine: Long, choice: String, dictation: String): String
+
     /** Starts transcribing an audio file on a background thread; poll it with [filePoll]. */
     external fun fileStart(
         engine: Long, path: String, title: String, languages: String, keywords: String, rules: String,

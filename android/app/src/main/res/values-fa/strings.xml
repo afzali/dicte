@@ -36,10 +36,12 @@
     <string name="spoken_language">زبان گفتار</string>
     <string name="spoken_language_hint">انتخاب یک زبان از حالت خودکار سریع‌تر و دقیق‌تر است.</string>
     <string name="automatic">خودکار</string>
+    <string name="automatic_slower">خودکار (کندتر)</string>
+    <string name="file_language_hint">زبان صدای ضبط‌شده. یک زبان سریع‌تر است و کمتر جا می‌اندازد؛ حالت خودکار ممکن است تکه‌های کوتاه و کم‌صدا را از دست بدهد.</string>
     <string name="auto_start">با باز شدن کیبورد شنیدن شروع شود</string>
     <string name="auto_return">بعد از پایان به کیبورد قبلی برگردد</string>
     <string name="trailing_space">بعد از هر جمله فاصله بگذارد</string>
-    <string name="keep_history">نگه داشتن تاریخچه (فقط متن، روی همین گوشی)</string>
+    <string name="keep_history">نگه داشتن تاریخچه (فقط متن، روی همین گوشی؛ متن فایل‌ها تا ۱۰۰ مگابایت)</string>
 
     <string name="writing_title">نگارش فارسی</string>
     <string name="verb_zwnj">نیم‌فاصله در فعل‌ها (می‌رود)</string>

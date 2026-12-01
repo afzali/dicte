@@ -123,6 +123,23 @@ impl History {
         Ok(out)
     }
 
+    /// Deletes the oldest transcripts until the rest take at most `max_bytes`; the newest is
+    /// always kept. Returns how many were deleted.
+    pub fn trim_transcripts(&self, max_bytes: u64) -> Result<usize> {
+        let mut stmt = self.db.prepare("SELECT id, length(CAST(data AS BLOB)) FROM transcripts ORDER BY created DESC, id DESC")?;
+        let rows: Vec<(i64, i64)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        let mut total = 0u64;
+        let mut deleted = 0;
+        for (k, (id, size)) in rows.into_iter().enumerate() {
+            total += size.max(0) as u64;
+            if k > 0 && total > max_bytes {
+                self.delete_transcript(id)?;
+                deleted += 1;
+            }
+        }
+        Ok(deleted)
+    }
+
     pub fn delete_transcript(&self, id: i64) -> Result<()> {
         self.db.execute("DELETE FROM transcripts WHERE id = ?1", params![id])?;
         Ok(())
@@ -298,6 +315,21 @@ mod tests {
         h.clear().unwrap(); // clearing the dictation history leaves transcripts alone
         assert_eq!(h.transcripts().unwrap().len(), 2);
         h.delete_transcript(id).unwrap();
+        assert_eq!(h.transcripts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn trims_the_oldest_transcripts() {
+        let h = History::in_memory().unwrap();
+        let big = |created: i64| Transcript { title: format!("{created}"), created, source: "x".repeat(1000), ..Default::default() };
+        for created in 1..=5 {
+            h.add_transcript(&big(created)).unwrap();
+        }
+        assert_eq!(h.trim_transcripts(2500).unwrap(), 3);
+        let left: Vec<i64> = h.transcripts().unwrap().into_iter().map(|(_, t)| t.created).collect();
+        assert_eq!(left, vec![5, 4]);
+        // the newest stays, however big
+        assert_eq!(h.trim_transcripts(10).unwrap(), 1);
         assert_eq!(h.transcripts().unwrap().len(), 1);
     }
 

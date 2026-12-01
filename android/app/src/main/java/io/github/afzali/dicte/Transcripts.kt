@@ -6,7 +6,8 @@ import java.io.File
 
 /**
  * Transcribed recordings, one JSON file each in the app's private storage (the format of
- * `dicte_core::transcript::Transcript`), kept until the user deletes them.
+ * `dicte_core::transcript::Transcript`), kept until the user deletes them or they pass
+ * [MAX_BYTES], when the oldest go first.
  */
 object Transcripts {
     private fun dir(context: Context) = File(context.filesDir, "transcripts").apply { mkdirs() }
@@ -33,6 +34,25 @@ object Transcripts {
         val id = System.currentTimeMillis().toString()
         save(context, id, JSONObject(json))
         return id
+    }
+
+    /** The most space transcripts may take; the same limit as on the computer. */
+    const val MAX_BYTES = 100_000_000L
+
+    /**
+     * Deletes the oldest transcripts until the rest take at most [maxBytes], or are no more
+     * than [maxCount]; the newest is always kept. Returns how many were deleted.
+     */
+    fun trim(context: Context, maxBytes: Long = MAX_BYTES, maxCount: Int = Int.MAX_VALUE): Int {
+        val files = dir(context).listFiles().orEmpty().filter { it.name.endsWith(".json") }
+            .sortedByDescending { it.nameWithoutExtension.toLongOrNull() ?: 0L }
+        var total = 0L
+        var deleted = 0
+        files.forEachIndexed { k, f ->
+            total += f.length()
+            if (k > 0 && (total > maxBytes || k >= maxCount) && f.delete()) deleted++
+        }
+        return deleted
     }
 
     fun delete(context: Context, id: String) {

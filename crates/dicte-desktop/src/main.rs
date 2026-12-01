@@ -1094,9 +1094,14 @@ impl App {
                 None => name,
             }
         }));
-        m.set_rec_languages(strings(languages));
+        m.set_rec_languages(strings(languages.clone()));
         let selected = config.recognition.languages.first().and_then(|c| st.engine_languages.iter().position(|l| l == c));
         m.set_rec_language_index(selected.map_or(0, |i| i as i32 + 1));
+        // Files: the same list, "automatic" warned about (slower, may miss short quiet parts).
+        let mut file_languages = languages.clone();
+        file_languages[0] = i18n.t("Automatic (slower)");
+        m.set_file_languages(strings(file_languages));
+        m.set_file_language_index(config.files.language_index(&st.engine_languages, &config.recognition.languages) as i32);
 
         let mut mics = vec![i18n.t("System default")];
         // Device names can be long ("Microphone Array (Intel® Smart Sound Technology for Digital
@@ -1300,6 +1305,10 @@ impl App {
             "file-speakers" => {
                 self.update_config(|c| c.files.speakers = on);
             }
+            "file-language" => {
+                let code = index.checked_sub(1).and_then(|i| self.state.borrow().engine_languages.get(i).cloned());
+                self.update_config(|c| c.files.language = Some(code.unwrap_or_default()));
+            }
             "only-mine" => {
                 self.update_config(|c| c.voice.only_mine = index.min(2) as u8);
                 if index > 0 && voice::load_voiceprint().is_none() && self.speaker_models().is_some() {
@@ -1418,11 +1427,12 @@ impl App {
             self.main.set_file_status(self.tr("No speech model found").into());
             return;
         };
-        let options = SessionOptions {
-            languages: config.recognition.languages.clone(),
+        let mut options = SessionOptions {
+            languages: Vec::new(),
             keywords: config.all_keywords(),
             keyword_weight: dicte_core::engine::keyword_weight(config.recognition.keyword_strength),
         };
+        let (files, dictation_languages) = (config.files.clone(), config.recognition.languages.clone());
         let workers = if config.files.workers == 0 { default_workers() } else { config.files.workers };
         let cancel = Arc::new(AtomicBool::new(false));
         {
@@ -1442,6 +1452,9 @@ impl App {
                 let started = std::time::Instant::now();
                 // One recognition thread per worker: the workers are the parallelism.
                 let result = TinyAsrEngine::load(&model, &dirs, 1).and_then(|engine| {
+                    // files have their own language (by default one, not automatic)
+                    options.languages = files.languages(&engine.languages(), &dictation_languages);
+                    log::info!("transcribing {} in {:?}", path.display(), options.languages);
                     post(UiEvent::FileProgress { done: 0.0, total: dicte_core::files::duration(&path) });
                     dicte_core::files::transcribe_file(&engine, &path, &options, workers, &cancel, &|done, total| {
                         post(UiEvent::FileProgress { done, total })

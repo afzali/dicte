@@ -283,6 +283,22 @@
                 android:layout_marginTop="4dp"
                 android:text="@string/file_hint" />
 
+            <TextView
+                style="@style/Body"
+                android:layout_marginTop="14dp"
+                android:text="@string/spoken_language" />
+
+            <TextView
+                style="@style/Hint"
+                android:text="@string/file_language_hint" />
+
+            <Spinner
+                android:id="@+id/file_language"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_field" />
+
             <Switch
                 android:id="@+id/file_speakers"
                 style="@style/Setting"

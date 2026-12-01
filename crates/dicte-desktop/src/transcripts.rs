@@ -101,13 +101,23 @@ impl App {
             me,
             direction: DIRECTION_AUTO,
         };
-        let id = self.history.as_ref().and_then(|h| match h.add_transcript(&t) {
+        // With history off the transcript is only kept while it is open; with it on, the oldest
+        // make room once they take more than the space allowed.
+        let history = self.history.as_ref().filter(|_| config.history.enabled);
+        let id = history.and_then(|h| match h.add_transcript(&t) {
             Ok(id) => Some(id),
             Err(e) => {
                 log::error!("cannot store the transcript: {e:#}");
                 None
             }
         });
+        if let (Some(h), Some(_)) = (history, id) {
+            match h.trim_transcripts(u64::from(config.history.transcripts_mb) * 1_000_000) {
+                Ok(0) => {}
+                Ok(n) => log::info!("deleted the {n} oldest transcripts to stay within {} MB", config.history.transcripts_mb),
+                Err(e) => log::error!("cannot trim the transcripts: {e:#}"),
+            }
+        }
         self.state.borrow_mut().transcript = Some((id, t));
         self.open_player();
         self.refresh_transcripts();

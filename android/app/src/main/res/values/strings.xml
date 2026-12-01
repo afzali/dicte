@@ -36,10 +36,12 @@
     <string name="spoken_language">Spoken language</string>
     <string name="spoken_language_hint">One language is faster and more accurate than automatic.</string>
     <string name="automatic">Automatic</string>
+    <string name="automatic_slower">Automatic (slower)</string>
+    <string name="file_language_hint">The language of the recording. One language is faster and misses less than automatic, which can drop short, quiet parts.</string>
     <string name="auto_start">Start listening when the keyboard opens</string>
     <string name="auto_return">Return to the previous keyboard when done</string>
     <string name="trailing_space">Add a space after each sentence</string>
-    <string name="keep_history">Keep history (text only, on this phone)</string>
+    <string name="keep_history">Keep history (text only, on this phone; transcripts up to 100 MB)</string>
 
     <string name="writing_title">Persian writing</string>
     <string name="verb_zwnj">Half-space in verbs (می‌رود)</string>

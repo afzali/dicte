@@ -45,6 +45,7 @@ class MainActivity : Activity() {
         if (state is Engine.State.Ready && state.languages != languages) {
             languages = state.languages
             fillLanguages()
+            fillFileLanguages()
         }
     }
 
@@ -229,7 +230,7 @@ class MainActivity : Activity() {
                 FileJob.path = copy
                 FileJob.source = source
                 FileJob.handle = Native.fileStart(
-                    state.handle, copy.absolutePath, name, prefs.language, prefs.keywords, prefs.encodedRules,
+                    state.handle, copy.absolutePath, name, fileLanguages(state.handle), prefs.keywords, prefs.encodedRules,
                     prefs.writingFlags, prefs.fileSpeakers, Voice.file(this).path, me, speakerTemplate(),
                 )
                 poller.post(poll)
@@ -261,6 +262,8 @@ class MainActivity : Activity() {
                 }
                 json.put("source", FileJob.source)
                 val id = Transcripts.add(this, json.toString())
+                // With history off only the transcript just made stays (to read and export), until the next.
+                Transcripts.trim(this, maxCount = if (prefs.keepHistory) Int.MAX_VALUE else 1)
                 finishJob()
                 showFile(false, "", 0)
                 showTranscripts()
@@ -399,6 +402,28 @@ class MainActivity : Activity() {
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 prefs.language = languages.getOrNull(position - 1) ?: ""
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+    }
+
+    /** The languages to transcribe a file in (files have their own setting; by default Persian). */
+    private fun fileLanguages(engine: Long): String = Native.fileLanguages(engine, prefs.fileLanguage ?: "*", prefs.language)
+
+    private fun fillFileLanguages() {
+        val engine = (Engine.state as? Engine.State.Ready)?.handle ?: return
+        val spinner = findViewById<Spinner>(R.id.file_language)
+        val names = listOf(getString(R.string.automatic_slower)) + languages.map { languageName(it) }
+        spinner.adapter = ArrayAdapter(this, R.layout.spinner_item, names).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        val shown = languages.indexOf(fileLanguages(engine).split(',').firstOrNull { it.isNotBlank() }) + 1
+        spinner.setSelection(shown)
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                // the default stays the default until the user picks something else
+                if (position != shown || prefs.fileLanguage != null) prefs.fileLanguage = languages.getOrNull(position - 1) ?: ""
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}

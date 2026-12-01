@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use dicte_core::config::{Replacement, WritingConfig};
+use dicte_core::config::{FilesConfig, Replacement, WritingConfig};
 use dicte_core::engine::{Engine, EngineEvent, EngineSession, ModelFile, SessionOptions};
 use dicte_core::speaker::{Gate, Strictness, VoiceModel, Voiceprint};
 use dicte_core::text;
@@ -136,6 +136,29 @@ pub extern "system" fn Java_io_github_afzali_dicte_Native_load<'l>(
             }
         }
     })
+}
+
+/// The languages to transcribe a file in, separated by commas (empty: automatic). `choice`:
+/// "*" for the default (Persian if the model has it, otherwise `dictation`), "" for automatic,
+/// or a code; `dictation`: the dictation language, "" for automatic.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_fileLanguages<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    engine: jlong,
+    choice: JString<'l>,
+    dictation: JString<'l>,
+) -> jstring {
+    if engine == 0 {
+        return to_java(&mut env, "");
+    }
+    // SAFETY: as in `languages`.
+    let engine = unsafe { &*(engine as *const TinyAsrEngine) };
+    let choice = string(&mut env, &choice);
+    let dictation: Vec<String> = string(&mut env, &dictation).split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+    let files = FilesConfig { language: (choice != "*").then_some(choice), ..Default::default() };
+    let codes = files.languages(&engine.languages(), &dictation).join(",");
+    to_java(&mut env, &codes)
 }
 
 /// Language codes of the loaded model, separated by commas.

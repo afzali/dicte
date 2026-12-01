@@ -578,6 +578,8 @@ export component MainWindow inherits Window {
     in-out property <bool> file-timestamps;
     in-out property <bool> file-marks;
     in-out property <bool> file-speakers;
+    in property <[string]> file-languages;
+    in-out property <int> file-language-index;
     in property <bool> file-running;
     in property <float> file-progress;
     in property <string> file-status;
@@ -1517,7 +1519,7 @@ export component MainWindow inherits Window {
                     VerticalLayout {
                         Row {
                             title: Tr.t("Keep history");
-                            hint: Tr.t("Stored only in a file on this computer. Audio is never saved.");
+                            hint: Tr.t("Dictations and file transcripts, stored only in a file on this computer; transcripts up to 100 MB, the oldest deleted first. Audio is never saved.");
                             last: true;
                             Toggle {
                                 on <=> root.history-enabled;
@@ -1577,6 +1579,16 @@ export component MainWindow inherits Window {
                         Button {
                             text: Tr.t("Choose file");
                             clicked => { root.choose-file(); }
+                        }
+                    }
+                    Row {
+                        title: Tr.t("Spoken language");
+                        hint: Tr.t("The language of the recording. One language is faster and misses less than automatic, which can drop short, quiet parts.");
+                        ComboBox {
+                            width: 190px;
+                            model: root.file-languages;
+                            current-index <=> root.file-language-index;
+                            selected => { root.changed("file-language", self.current-index); }
                         }
                     }
                     Row {

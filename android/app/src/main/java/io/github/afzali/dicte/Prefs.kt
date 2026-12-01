@@ -73,6 +73,11 @@ class Prefs(context: Context) {
         get() = store.getBoolean("file_speakers", true)
         set(value) = store.edit().putBoolean("file_speakers", value).apply()
 
+    /** The spoken language of files: null for the default, "" for automatic, or a code. */
+    var fileLanguage: String?
+        get() = if (store.contains("file_language")) store.getString("file_language", "") else null
+        set(value) = store.edit().putString("file_language", value).apply()
+
     /** What an open transcript shows. */
     var showTimes: Boolean
         get() = store.getBoolean("show_times", true)
