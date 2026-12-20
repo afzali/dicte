@@ -2,9 +2,9 @@
 # tried on a phone without a local Android toolchain. The APK is attached to the run and to the
 # rolling "android-preview" pre-release.
 #
-# The preview has its own app id (io.github.afzali.dicte.preview) and installs beside the
-# released app. The speech models are not in the repository; they are taken from the APK of the
-# release named below.
+# The preview is the same app as a release (same app id), signed with android/preview.keystore.
+# Android installs it over an existing Dicte only if that one carries the same key. The speech
+# models are not in the repository; they are taken from the APK of the release named below.
 name: Android preview
 
 on:
@@ -82,7 +82,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="Preview build ${{ github.run_number }} of branch ${{ github.ref_name }} (${{ github.sha }}). Not a release: it installs beside Dicte as “Dicte Preview”."
+          notes="Preview build ${{ github.run_number }} of branch ${{ github.ref_name }} (${{ github.sha }}). Not a release. It is the same app as Dicte and replaces it."
           if gh release view android-preview >/dev/null 2>&1; then
             gh release edit android-preview --notes "$notes" --prerelease
           else

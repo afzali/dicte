@@ -15,8 +15,9 @@ android {
         versionName '0.5.2'
     }
 
-    // Preview builds made by CI (-Ppreview): their own app id and name, so they install beside the
-    // released app, and one committed debug key (not a secret), so each build updates the last.
+    // Preview builds made by CI (-Ppreview) are signed with one committed debug key (not a
+    // secret), so each build updates the last. They are the same app as a release; Android only
+    // installs one over the other when both carry the same key.
     def isPreview = project.hasProperty('preview')
 
     signingConfigs {
@@ -34,15 +35,10 @@ android {
         }
         debug {
             if (isPreview) {
-                applicationIdSuffix '.preview'
                 versionNameSuffix "-preview${project.findProperty('previewBuild') ? '.' + project.findProperty('previewBuild') : ''}"
                 signingConfig signingConfigs.preview
             }
         }
-    }
-
-    if (isPreview) {
-        sourceSets.debug.res.srcDirs += 'src/preview/res'
     }
 
     buildFeatures {
