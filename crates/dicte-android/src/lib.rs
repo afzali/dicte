@@ -12,6 +12,9 @@
 //!
 //! The draft (`draftNew` ...) holds dictated text before it is inserted, so it can be corrected by
 //! voice or touch; see `dicte-command`.
+//!
+//! Lips (`lipsNew` ...): silent phrases the user recorded, matched against the mouth pictures the
+//! camera sends frame by frame; see `dicte-visual`.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -24,8 +27,8 @@ use dicte_core::speaker::{Gate, Strictness, VoiceModel, Voiceprint};
 use dicte_core::text;
 use dicte_core::transcript::{self, Check, Layout, Line, Transcript};
 use dicte_engine_tinyasr::TinyAsrEngine;
-use jni::objects::{JObject, JShortArray, JString};
-use jni::sys::{jboolean, jint, jlong, jstring};
+use jni::objects::{JByteArray, JObject, JShortArray, JString};
+use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
 use jni::JNIEnv;
 
 struct Session {
@@ -490,6 +493,133 @@ pub extern "system" fn Java_io_github_afzali_dicte_Native_draftUndo<'l>(mut env:
 #[no_mangle]
 pub extern "system" fn Java_io_github_afzali_dicte_Native_draftClear<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong) {
     with_draft(&mut env, draft, (), |_, state| *state = DraftState::default())
+}
+
+// ---- lips
+
+/// Following the mouth, the user's recorded phrases and where they are kept, and the movement
+/// that just ended, waiting to be recognised or recorded as an example.
+struct LipsState {
+    watcher: dicte_visual::Watcher,
+    lexicon: dicte_visual::Lexicon,
+    path: PathBuf,
+    pending: Option<dicte_visual::Clip>,
+}
+
+impl LipsState {
+    fn save(&self) {
+        if let Err(e) = std::fs::write(&self.path, self.lexicon.to_bytes()) {
+            log::error!("could not store the lip phrases: {e}");
+        }
+    }
+}
+
+/// Runs `body` on the lips behind `handle`. Frames come from the camera thread and the rest from
+/// the main thread, hence the lock.
+fn with_lips<T>(env: &mut JNIEnv, handle: jlong, fallback: T, body: impl FnOnce(&mut JNIEnv, &mut LipsState) -> T) -> T {
+    if handle == 0 {
+        return fallback;
+    }
+    // SAFETY: `handle` came from `lipsNew` and is never freed.
+    let lips = unsafe { &*(handle as *const Mutex<LipsState>) };
+    let Ok(mut state) = lips.lock() else {
+        return fallback;
+    };
+    body(env, &mut state)
+}
+
+/// The phrases stored at `path` (none if the file is missing or unreadable). Lives as long as
+/// the process.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_lipsNew<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, path: JString<'l>) -> jlong {
+    let path = PathBuf::from(string(&mut env, &path));
+    let lexicon = std::fs::read(&path).ok().and_then(|bytes| dicte_visual::Lexicon::from_bytes(&bytes)).unwrap_or_default();
+    let state = LipsState { watcher: dicte_visual::Watcher::new(), lexicon, path, pending: None };
+    Box::into_raw(Box::new(Mutex::new(state))) as jlong
+}
+
+/// One camera frame: the mouth picture (`dicte_visual::GRID_W` x `GRID_H` grey values), or an
+/// empty array when no face is in view. Returns 0 nothing, 1 the mouth started moving, 2 a
+/// movement ended and waits for `lipsRecognise` or `lipsRecord`, 3 a movement ended and was dropped.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_lipsPush<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    lips: jlong,
+    grid: JByteArray<'l>,
+    at_ms: jlong,
+) -> jint {
+    with_lips(&mut env, lips, 0, |env, state| {
+        let grid = env.convert_byte_array(&grid).unwrap_or_default();
+        match state.watcher.push((!grid.is_empty()).then_some(grid.as_slice()), at_ms.max(0) as u64) {
+            None => 0,
+            Some(dicte_visual::Watch::Started) => 1,
+            Some(dicte_visual::Watch::Clip(clip)) => {
+                state.pending = Some(clip);
+                2
+            }
+            Some(dicte_visual::Watch::Dropped) => 3,
+        }
+    })
+}
+
+/// Movement in the latest frame: about 1 at rest, several times that while the mouth moves.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_lipsMotion<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, lips: jlong) -> jfloat {
+    with_lips(&mut env, lips, 0.0, |_, state| state.watcher.motion())
+}
+
+/// Which phrase the movement that just ended was: `A<TAB>phrase<TAB>distance<TAB>next` when it
+/// can safely be taken for it, `R<TAB>...` when that phrase is merely the nearest, empty when
+/// there is no movement waiting or nothing was recorded yet.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_lipsRecognise<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, lips: jlong) -> jstring {
+    let out = with_lips(&mut env, lips, String::new(), |_, state| {
+        let Some(found) = state.pending.take().and_then(|clip| state.lexicon.recognise(&clip)) else {
+            return String::new();
+        };
+        let phrase = found.phrase.replace(['\n', '\r', '\t'], " ");
+        format!("{}\t{phrase}\t{:.2}\t{:.2}", if found.accepted { 'A' } else { 'R' }, found.distance, found.next)
+    });
+    to_java(&mut env, &out)
+}
+
+/// Records the movement that just ended as an example of `phrase`; returns how many examples
+/// the phrase has now, or 0 when there was no movement waiting.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_lipsRecord<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, lips: jlong, phrase: JString<'l>) -> jint {
+    with_lips(&mut env, lips, 0, |env, state| {
+        let phrase = string(env, &phrase);
+        let Some(clip) = state.pending.take().filter(|_| !phrase.trim().is_empty()) else {
+            return 0;
+        };
+        let count = state.lexicon.add(&phrase, clip) as jint;
+        state.save();
+        count
+    })
+}
+
+/// The recorded phrases, one per line: `phrase<TAB>examples`.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_lipsPhrases<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, lips: jlong) -> jstring {
+    let out = with_lips(&mut env, lips, String::new(), |_, state| {
+        state.lexicon.phrases().iter().map(|(phrase, count)| format!("{phrase}\t{count}")).collect::<Vec<_>>().join("\n")
+    });
+    to_java(&mut env, &out)
+}
+
+/// Forgets a phrase and its examples; an empty `phrase` forgets them all.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_lipsForget<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, lips: jlong, phrase: JString<'l>) {
+    with_lips(&mut env, lips, (), |env, state| {
+        let phrase = string(env, &phrase);
+        if phrase.is_empty() {
+            state.lexicon = dicte_visual::Lexicon::new();
+        } else {
+            state.lexicon.remove(&phrase);
+        }
+        state.save();
+    })
 }
 
 fn parse_rules(rules: &str) -> Vec<Replacement> {

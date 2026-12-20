@@ -1,0 +1,8 @@
+[package]
+name = "dicte-visual"
+description = "Silent commands read from the mouth: finds a stretch of lip movement in camera frames and matches it against the user's own recorded examples. No dependencies, no model."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

@@ -1188,6 +1188,7 @@ dependencies = [
  "dicte-command",
  "dicte-core",
  "dicte-engine-tinyasr",
+ "dicte-visual",
  "jni 0.21.1",
  "log",
  "serde_json",
@@ -1282,6 +1283,10 @@ dependencies = [
 
 [[package]]
 name = "dicte-text"
+version = "0.5.2"
+
+[[package]]
+name = "dicte-visual"
 version = "0.5.2"
 
 [[package]]

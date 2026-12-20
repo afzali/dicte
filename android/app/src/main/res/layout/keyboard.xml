@@ -67,6 +67,39 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/lips_panel"
+        android:layout_width="match_parent"
+        android:layout_height="32dp"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/lips_prompt"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFamily="@font/vazirmatn"
+            android:maxLines="1"
+            android:textAlignment="viewStart"
+            android:textColor="@color/ink"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/lips_skip"
+            style="@style/Chip"
+            android:text="@string/kb_lips_skip" />
+
+        <TextView
+            android:id="@+id/lips_done"
+            style="@style/Chip"
+            android:layout_marginStart="6dp"
+            android:text="@string/kb_lips_done" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/draft_panel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -223,14 +256,22 @@
 
         <TextView
             android:id="@+id/camera_info"
-            android:layout_width="104dp"
+            android:layout_width="112dp"
             android:layout_height="wrap_content"
-            android:layout_gravity="end|center_vertical"
+            android:layout_gravity="end|top"
             android:fontFamily="@font/vazirmatn"
             android:lineSpacingMultiplier="1.15"
             android:textAlignment="viewStart"
             android:textColor="@color/muted"
             android:textSize="11sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/lips_train"
+            style="@style/Chip"
+            android:layout_height="28dp"
+            android:layout_gravity="end|bottom"
+            android:text="@string/kb_lips_train"
             android:visibility="gone" />
 
         <View

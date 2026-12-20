@@ -225,6 +225,16 @@ mod tests {
     }
 
     #[test]
+    fn the_phrases_taught_to_the_lips_are_commands() {
+        // The Android keyboard offers these for silent use (`SILENT_COMMANDS` in DicteIme.kt).
+        assert_eq!(parse("برگردون"), Some(Command::Undo));
+        assert_eq!(parse("کلمه آخر رو پاک کن"), Some(Command::DeleteLastWords(1)));
+        assert_eq!(parse("جمله آخر رو پاک کن"), Some(Command::DeleteLastSentence));
+        assert_eq!(parse("خط جدید"), Some(Command::NewLine));
+        assert_eq!(parse("تموم شد"), Some(Command::Done));
+    }
+
+    #[test]
     fn polite_and_punctuated() {
         assert_eq!(parse("لطفاً کلمه آخر رو پاک کن."), Some(Command::DeleteLastWords(1)));
         assert_eq!(parse("۳ کلمه‌ آخر را حذف کن"), Some(Command::DeleteLastWords(3)));

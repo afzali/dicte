@@ -6,6 +6,9 @@ import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
@@ -57,8 +60,29 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
     private var cameraView: TextureView? = null
     private var cameraInfo: TextView? = null
 
+    private var lipsTrain: View? = null
+    private var lipsPanel: View? = null
+    private var lipsPrompt: TextView? = null
+
     private var camera: LipCamera? = null
     private var shown = false
+    private val main = Handler(Looper.getMainLooper())
+
+    // Lips. The camera thread reads these while frames come in.
+    /** The phrase being taught, or null. */
+    @Volatile
+    private var teaching: String? = null
+
+    /** When the microphone last heard something loud enough to be speech (elapsed real time). */
+    @Volatile
+    private var loudAt = 0L
+
+    /** Camera thread only: when the mouth started the movement under way. */
+    private var mouthMovedAt = 0L
+    private var teachIndex = 0
+    private var teachTaken = 0
+    private var lipLine = ""
+    private var cameraLine = ""
 
     private var dictation: Dictation? = null
     private val spoken = mutableListOf<String>()
@@ -120,6 +144,12 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
         cameraToggle = view.findViewById(R.id.camera_toggle)
         cameraView = view.findViewById(R.id.camera_view)
         cameraInfo = view.findViewById(R.id.camera_info)
+        lipsTrain = view.findViewById(R.id.lips_train)
+        lipsPanel = view.findViewById(R.id.lips_panel)
+        lipsPrompt = view.findViewById(R.id.lips_prompt)
+        lipsTrain?.setOnClickListener { if (teaching == null) teach(0) else teach(-1) }
+        view.findViewById<View>(R.id.lips_skip).setOnClickListener { teach(teachIndex + 1) }
+        view.findViewById<View>(R.id.lips_done).setOnClickListener { teach(-1) }
         cameraToggle?.setOnClickListener {
             if (!hasCamera()) {
                 // A keyboard cannot ask for permissions itself; this asks and turns the camera on.
@@ -248,6 +278,7 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
     }
 
     override fun onLevel(level: Float) {
+        if (level > SPEECH_LEVEL) loudAt = SystemClock.elapsedRealtime()
         // Speech sits around 0.02-0.2 RMS; the square root spreads that over the ring.
         val target = (kotlin.math.sqrt(level) * 2.4f).coerceIn(0f, 1f)
         shownLevel = if (target > shownLevel) target else shownLevel * 0.8f + target * 0.2f
@@ -289,33 +320,111 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
         view.visibility = View.VISIBLE
         // The preview's surface comes a moment after the view is shown; its listener calls back.
         val texture = view.surfaceTexture ?: return
-        cameraInfo?.text = getString(R.string.kb_camera_starting)
+        cameraLine = getString(R.string.kb_camera_starting)
+        lipLine = ""
+        showCameraInfo()
         cameraInfo?.visibility = View.VISIBLE
+        lipsTrain?.visibility = View.VISIBLE
         camera = LipCamera(this, this).also { it.start(texture) }
     }
 
     private fun stopCamera() {
         camera?.stop()
         camera = null
+        teach(-1)
         cameraView?.visibility = View.GONE
         cameraInfo?.visibility = View.GONE
+        lipsTrain?.visibility = View.GONE
+    }
+
+    private fun showCameraInfo() {
+        cameraInfo?.text = if (lipLine.isEmpty()) cameraLine else "$cameraLine\n$lipLine"
+    }
+
+    // ---- lips: silent phrases, taught by the user and matched against the mouth's movement
+
+    private fun lips(): Long = Lips.handle(this)
+
+    /** What can be said silently: the wake word, then the commands worth having without a sound. */
+    private fun phrases(): List<String> =
+        prefs.wakeWords.lines().map { it.trim() }.filter { it.isNotEmpty() } + SILENT_COMMANDS
+
+    /** Teaches phrase number [index] ([EXAMPLES] silent examples each); out of range ends teaching. */
+    private fun teach(index: Int) {
+        val list = phrases()
+        teachIndex = index
+        teachTaken = 0
+        teaching = list.getOrNull(index)
+        lipsPanel?.visibility = if (teaching != null) View.VISIBLE else View.GONE
+        lipsPrompt?.text = teaching?.let { getString(R.string.kb_lips_prompt, it, 1, EXAMPLES) } ?: ""
+        lipsTrain?.alpha = if (teaching != null) 1f else 0.7f
+    }
+
+    override fun onMouthFrame(grid: ByteArray?, atMs: Long): Float {
+        val lips = lips()
+        when (Native.lipsPush(lips, grid ?: NO_FACE, atMs)) {
+            1 -> mouthMovedAt = atMs
+            2 -> {
+                val phrase = teaching
+                if (phrase != null) {
+                    if (Native.lipsRecord(lips, phrase) > 0) main.post { onExample(phrase) }
+                } else if (loudAt < mouthMovedAt - 300) {
+                    // Nothing was heard while the mouth moved: it was said silently.
+                    val found = Native.lipsRecognise(lips)
+                    if (found.isNotEmpty()) main.post { onSilent(found) }
+                }
+            }
+        }
+        return Native.lipsMotion(lips)
+    }
+
+    /** One more example of the phrase being taught was recorded. */
+    private fun onExample(phrase: String) {
+        if (teaching != phrase) return
+        teachTaken++
+        if (teachTaken >= EXAMPLES) teach(teachIndex + 1)
+        else lipsPrompt?.text = getString(R.string.kb_lips_prompt, phrase, teachTaken + 1, EXAMPLES)
+    }
+
+    /** A silent movement was matched (see [Native.lipsRecognise]). */
+    private fun onSilent(found: String) {
+        val parts = found.split('\t')
+        val phrase = parts.getOrElse(1) { "" }
+        if (parts[0] != "A") {
+            lipLine = getString(R.string.kb_lips_unsure, phrase)
+            showCameraInfo()
+            return
+        }
+        lipLine = getString(R.string.kb_lips_heard, phrase)
+        showCameraInfo()
+        // Silent phrases are commands for the draft; without it there is nothing to command.
+        if (!prefs.draft) return
+        note = null
+        Native.draftListen(draftHandle())
+        val wake = prefs.wakeWords.lines().any { it.trim() == phrase }
+        // The wake word alone leaves the draft waiting for the command, spoken or silent.
+        if (!wake) outcome(Native.draftHear(draftHandle(), phrase, ""))
+        render()
     }
 
     override fun onCamera(stats: LipCamera.Stats) {
         val found = { yes: Boolean -> getString(if (yes) R.string.kb_camera_yes else R.string.kb_camera_no) }
-        cameraInfo?.text = getString(
+        cameraLine = getString(
             R.string.kb_camera_stats,
             stats.framesPerSecond,
             if (stats.findsFaces) found(stats.face) else getString(R.string.kb_camera_unsupported),
             if (stats.findsFaces && stats.face) found(stats.mouth) else "-",
             stats.motion,
         )
+        showCameraInfo()
     }
 
     override fun onCameraError(message: String) {
         // Keep the message on screen: whether a keyboard may use the camera is what is being tried.
         camera = null
+        teach(-1)
         cameraView?.visibility = View.GONE
+        lipsTrain?.visibility = View.GONE
         cameraInfo?.text = getString(R.string.kb_camera_failed, message)
         cameraInfo?.visibility = View.VISIBLE
     }
@@ -553,5 +662,18 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
             languages.size == 1 -> languages[0].uppercase()
             else -> getString(R.string.kb_auto)
         }
+    }
+
+    private companion object {
+        /** Loudness (0..1 RMS) above which the microphone is hearing speech rather than a room. */
+        const val SPEECH_LEVEL = 0.02f
+
+        /** Silent examples asked for per phrase when teaching. */
+        const val EXAMPLES = 3
+
+        val NO_FACE = ByteArray(0)
+
+        /** Commands offered for teaching, as the draft understands them when spoken. */
+        val SILENT_COMMANDS = listOf("برگردون", "کلمه آخر رو پاک کن", "جمله آخر رو پاک کن", "خط جدید", "تموم شد")
     }
 }

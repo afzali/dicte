@@ -23,12 +23,10 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
-import kotlin.math.abs
 
 /**
- * The front camera while the keyboard is open: where the user's face and mouth are, and how much
- * the mouth area is moving. This is the ground the lip reading will stand on; nothing is
- * recognised from the picture yet.
+ * The front camera while the keyboard is open: finds the user's face and mouth and hands a small
+ * grey picture of the mouth area, frame by frame, to whoever reads the lips.
  *
  * Frames are looked at in memory and dropped. Nothing is stored and nothing leaves the phone (the
  * app has no internet permission). Uses only the platform's own camera and face detection.
@@ -42,11 +40,18 @@ class LipCamera(private val context: Context, private val listener: Listener) {
         val face: Boolean,
         /** The camera gave the mouth's own position (not every phone does). */
         val mouth: Boolean,
-        /** Change in the mouth area between frames, 0..100; around 1 for a still face. */
+        /** Movement of the mouth area as [Listener.onMouthFrame] judged it, averaged. */
         val motion: Float,
     )
 
     interface Listener {
+        /**
+         * Every frame, ON THE CAMERA THREAD: the mouth picture ([GRID_X] x [GRID_Y] grey values, row
+         * by row), or null when no face is in view, taken at [atMs] (elapsed real time). Returns
+         * how much the mouth moved, for [Stats.motion].
+         */
+        fun onMouthFrame(grid: ByteArray?, atMs: Long): Float
+
         fun onCamera(stats: Stats)
 
         /** The camera could not be used; it is closed. */
@@ -69,7 +74,6 @@ class LipCamera(private val context: Context, private val listener: Listener) {
     private var region: Rect? = null
     private var faceSeen = false
     private var mouthSeen = false
-    private var last: IntArray? = null
     private var frames = 0
     private var motionSum = 0f
     private var motionFrames = 0
@@ -176,7 +180,6 @@ class LipCamera(private val context: Context, private val listener: Listener) {
         thread = null
         worker = null
         region = null
-        last = null
     }
 
     private fun fail(message: String) {
@@ -261,39 +264,36 @@ class LipCamera(private val context: Context, private val listener: Listener) {
         region = if (mapped.width() >= GRID_X && mapped.height() >= GRID_Y) mapped else null
     }
 
-    /** Measures how much the watched area changed since the last frame, and reports now and then. */
+    /** Cuts the mouth picture out of a frame, hands it on, and reports figures now and then. */
     private fun look(image: Image) {
         frames++
+        val time = SystemClock.elapsedRealtime()
         val area = region
-        if (area == null) {
-            last = null
-        } else {
+        val grid = if (area == null) null else {
             val plane = image.planes[0]
             val pixels = plane.buffer
-            val now = IntArray(GRID_X * GRID_Y)
-            var sum = 0
+            val limit = pixels.limit()
+            val out = ByteArray(GRID_X * GRID_Y)
             for (gy in 0 until GRID_Y) {
-                val y = area.top + (gy * 2 + 1) * area.height() / (GRID_Y * 2)
                 for (gx in 0 until GRID_X) {
-                    val x = area.left + (gx * 2 + 1) * area.width() / (GRID_X * 2)
-                    val at = y * plane.rowStride + x * plane.pixelStride
-                    val value = if (at < pixels.limit()) pixels.get(at).toInt() and 0xff else 0
-                    now[gy * GRID_X + gx] = value
-                    sum += value
+                    // Four samples per cell, so a cell is an average and not one noisy pixel.
+                    var sum = 0
+                    for (quarter in 0 until 4) {
+                        val x = area.left + (gx * 4 + 1 + (quarter and 1) * 2) * area.width() / (GRID_X * 4)
+                        val y = area.top + (gy * 4 + 1 + (quarter shr 1) * 2) * area.height() / (GRID_Y * 4)
+                        val at = y * plane.rowStride + x * plane.pixelStride
+                        if (at < limit) sum += pixels.get(at).toInt() and 0xff
+                    }
+                    out[gy * GRID_X + gx] = (sum / 4).toByte()
                 }
             }
-            val before = last
-            if (before != null) {
-                // A change in overall brightness (exposure, a passing shadow) is not movement.
-                val shift = (sum - before.sum()) / now.size
-                var change = 0
-                for (i in now.indices) change += abs(now[i] - before[i] - shift)
-                motionSum += change * 100f / (now.size * 255f)
-                motionFrames++
-            }
-            last = now
+            out
         }
-        val time = SystemClock.elapsedRealtime()
+        val motion = listener.onMouthFrame(grid, time)
+        if (grid != null) {
+            motionSum += motion
+            motionFrames++
+        }
         if (reportedAt == 0L) reportedAt = time
         val elapsed = time - reportedAt
         if (elapsed >= REPORT_MS) {
@@ -312,9 +312,10 @@ class LipCamera(private val context: Context, private val listener: Listener) {
         }
     }
 
-    private companion object {
-        const val GRID_X = 16
-        const val GRID_Y = 12
-        const val REPORT_MS = 300L
+    companion object {
+        /** Size of the mouth picture; the native side (`dicte-visual`) expects exactly this. */
+        const val GRID_X = 24
+        const val GRID_Y = 16
+        private const val REPORT_MS = 300L
     }
 }

@@ -4,6 +4,7 @@ members = [
     "crates/dicte-core",
     "crates/dicte-text",
     "crates/dicte-command",
+    "crates/dicte-visual",
     "crates/dicte-engine-tinyasr",
     "crates/dicte-platform",
     "crates/dicte-speaker",
@@ -22,6 +23,7 @@ license = "GPL-3.0-or-later"
 dicte-core = { path = "crates/dicte-core", default-features = false }
 dicte-text = { path = "crates/dicte-text" }
 dicte-command = { path = "crates/dicte-command" }
+dicte-visual = { path = "crates/dicte-visual" }
 dicte-engine-tinyasr = { path = "crates/dicte-engine-tinyasr" }
 dicte-platform = { path = "crates/dicte-platform" }
 dicte-speaker = { path = "crates/dicte-speaker" }

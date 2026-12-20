@@ -82,6 +82,38 @@ object Native {
     /** Empties the draft once its text was inserted. */
     external fun draftClear(draft: Long)
 
+    // ---- lips: silent phrases the user recorded, matched against what the camera sees
+
+    /** The phrases stored at [path]. The handle lives as long as the process. */
+    external fun lipsNew(path: String): Long
+
+    /**
+     * One camera frame: the mouth picture ([LipCamera.GRID_X] x [LipCamera.GRID_Y] grey values, row
+     * by row), or an empty array when no face is in view. Returns 0 nothing, 1 the mouth started
+     * moving, 2 a movement ended and waits for [lipsRecognise] or [lipsRecord], 3 a movement ended
+     * and was dropped (too short, too long, the face left).
+     */
+    external fun lipsPush(lips: Long, grid: ByteArray, atMs: Long): Int
+
+    /** Movement in the latest frame: about 1 at rest, several times that while the mouth moves. */
+    external fun lipsMotion(lips: Long): Float
+
+    /**
+     * Which phrase the movement that just ended was: `A<TAB>phrase<TAB>distance<TAB>next` when it
+     * can safely be taken for it, `R<TAB>…` when that phrase is merely the nearest; empty when
+     * nothing was recorded yet.
+     */
+    external fun lipsRecognise(lips: Long): String
+
+    /** Records the movement that just ended as an example of [phrase]; returns its number of examples. */
+    external fun lipsRecord(lips: Long, phrase: String): Int
+
+    /** The recorded phrases, one per line: `phrase<TAB>examples`. */
+    external fun lipsPhrases(lips: Long): String
+
+    /** Forgets a phrase and its examples; an empty [phrase] forgets them all. */
+    external fun lipsForget(lips: Long, phrase: String)
+
     /** Where the speaker models were unpacked. */
     external fun voiceInit(dir: String)
 
