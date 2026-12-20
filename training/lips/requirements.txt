@@ -1,0 +1,10 @@
+torch>=2.2
+numpy
+pillow
+# Only for prepare_video.py (cutting mouth pictures out of video files):
+opencv-python-headless
+# Optional, for prepare_video.py: finds the mouth itself rather than guessing it from the face.
+# mediapipe
+# Only for export_onnx.py:
+onnx
+onnxruntime

@@ -1,0 +1,7 @@
+__pycache__/
+data/
+runs/
+*.onnx
+*.letters.txt
+*.zip
+*.png
