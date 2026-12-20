@@ -17,7 +17,7 @@ android {
 
     // Preview builds made by CI (-Ppreview): their own app id and name, so they install beside the
     // released app, and one committed debug key (not a secret), so each build updates the last.
-    def preview = project.hasProperty('preview')
+    def isPreview = project.hasProperty('preview')
 
     signingConfigs {
         preview {
@@ -33,7 +33,7 @@ android {
             minifyEnabled false
         }
         debug {
-            if (preview) {
+            if (isPreview) {
                 applicationIdSuffix '.preview'
                 versionNameSuffix "-preview${project.findProperty('previewBuild') ? '.' + project.findProperty('previewBuild') : ''}"
                 signingConfig signingConfigs.preview
@@ -41,7 +41,7 @@ android {
         }
     }
 
-    if (preview) {
+    if (isPreview) {
         sourceSets.debug.res.srcDirs += 'src/preview/res'
     }
 
