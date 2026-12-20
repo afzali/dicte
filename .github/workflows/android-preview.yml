@@ -1,0 +1,91 @@
+# Builds a preview APK of the Android app for every push to a work branch, so a change can be
+# tried on a phone without a local Android toolchain. The APK is attached to the run and to the
+# rolling "android-preview" pre-release.
+#
+# The preview has its own app id (io.github.afzali.dicte.preview) and installs beside the
+# released app. The speech models are not in the repository; they are taken from the APK of the
+# release named below.
+name: Android preview
+
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['android/**', 'crates/**', 'vendor/**', 'Cargo.*', '.github/workflows/android-preview.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MODELS_FROM_RELEASE: v0.5.2
+  API: 26
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test the command engine
+        run: cargo test -p dicte-command
+
+      - name: Build the native library (arm64)
+        run: |
+          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android$API-clang"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android$API-clang"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          cargo build --release -p dicte-android --target aarch64-linux-android
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/libdicte_android.so android/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Fetch the models
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$MODELS_FROM_RELEASE" -p Dicte-android-preview.apk -D "$RUNNER_TEMP"
+          unzip -q -o "$RUNNER_TEMP/Dicte-android-preview.apk" 'assets/models/*' 'assets/speaker/*' -d android/app/src/main
+          ls -l android/app/src/main/assets/models android/app/src/main/assets/speaker
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+
+      - name: Build the APK
+        working-directory: android
+        run: gradle --no-daemon assembleDebug -Ppreview -PpreviewBuild=${{ github.run_number }}
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Dicte-android-branch-preview.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dicte-android-branch-preview
+          path: Dicte-android-branch-preview.apk
+
+      - name: Publish to the android-preview pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Preview build ${{ github.run_number }} of branch ${{ github.ref_name }} (${{ github.sha }}). Not a release: it installs beside Dicte as “Dicte Preview”."
+          if gh release view android-preview >/dev/null 2>&1; then
+            gh release edit android-preview --notes "$notes" --prerelease
+          else
+            gh release create android-preview --prerelease --title "Android preview (work in progress)" --notes "$notes" --target "${{ github.sha }}"
+          fi
+          gh release upload android-preview Dicte-android-branch-preview.apk --clobber

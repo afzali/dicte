@@ -1185,6 +1185,7 @@ name = "dicte-android"
 version = "0.5.2"
 dependencies = [
  "anyhow",
+ "dicte-command",
  "dicte-core",
  "dicte-engine-tinyasr",
  "jni 0.21.1",

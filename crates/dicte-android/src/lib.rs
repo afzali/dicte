@@ -9,6 +9,9 @@
 //! Speakers: `voiceInit` points at the speaker models; `enroll` turns a reading into the user's
 //! voiceprint; a session started with a voiceprint keeps only the user's words. Recordings are
 //! transcribed by file jobs (`fileStart` / `filePoll`) that hand back a transcript as JSON.
+//!
+//! The draft (`draftNew` ...) holds dictated text before it is inserted, so it can be corrected by
+//! voice or touch; see `dicte-command`.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -301,6 +304,192 @@ pub extern "system" fn Java_io_github_afzali_dicte_Native_process<'l>(
     let rules = string(&mut env, &rules);
     let out = process(&input, &rules, flags);
     to_java(&mut env, &out)
+}
+
+// ---- the draft
+
+/// A draft and the large deletion waiting for the user's confirmation, if any.
+#[derive(Default)]
+struct DraftState {
+    draft: dicte_command::Draft,
+    pending: Option<dicte_command::Command>,
+}
+
+/// What happened to a sentence, for Kotlin: `T` it became text, `E` a command changed the draft,
+/// `L` the wake word alone (the next sentence is the command), `F` a large deletion waits for
+/// confirmation, `H<TAB>name` a command for the keyboard itself (done, pause, resume, next,
+/// previous, none), `U<TAB>reason<TAB>word<TAB>count` nothing was done (reason: unknown, missing,
+/// ambiguous, target, choice, undo).
+fn encode_outcome(state: &mut DraftState, outcome: dicte_command::Outcome) -> String {
+    use dicte_command::{Command, Outcome, Unclear};
+    state.pending = None;
+    match outcome {
+        Outcome::Text => "T".into(),
+        Outcome::Edited => "E".into(),
+        Outcome::Listening => "L".into(),
+        Outcome::Confirm(command) => {
+            state.pending = Some(command);
+            "F".into()
+        }
+        Outcome::Host(command) => format!(
+            "H\t{}",
+            match command {
+                Command::Done => "done",
+                Command::Pause => "pause",
+                Command::Resume => "resume",
+                Command::Next => "next",
+                Command::Previous => "previous",
+                _ => "none",
+            }
+        ),
+        Outcome::Unclear(unclear) => {
+            let clean = |t: String| t.replace(['\n', '\r', '\t'], " ");
+            match unclear {
+                Unclear::NotUnderstood => "U\tunknown".into(),
+                Unclear::NotFound(word) => format!("U\tmissing\t{}", clean(word)),
+                Unclear::Ambiguous(word, count) => format!("U\tambiguous\t{}\t{count}", clean(word)),
+                Unclear::NoTarget => "U\ttarget".into(),
+                Unclear::NoSuchChoice => "U\tchoice".into(),
+                Unclear::NothingToUndo => "U\tundo".into(),
+            }
+        }
+    }
+}
+
+/// Runs `body` on the draft behind `handle`; `fallback` when the handle is null.
+fn with_draft<T>(env: &mut JNIEnv, handle: jlong, fallback: T, body: impl FnOnce(&mut JNIEnv, &mut DraftState) -> T) -> T {
+    if handle == 0 {
+        return fallback;
+    }
+    // SAFETY: `handle` came from `draftNew` and was not freed; Kotlin uses a draft from one thread.
+    let state = unsafe { &mut *(handle as *mut DraftState) };
+    guarded(env, fallback, |env| body(env, state))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftNew<'l>(_env: JNIEnv<'l>, _this: JObject<'l>) -> jlong {
+    Box::into_raw(Box::new(DraftState::default())) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftFree<'l>(_env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong) {
+    if draft != 0 {
+        // SAFETY: `draft` came from `draftNew`; Kotlin never uses it again after this call.
+        drop(unsafe { Box::from_raw(draft as *mut DraftState) });
+    }
+}
+
+/// Takes one recognised sentence; `wake` holds the wake words, one per line.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftHear<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    draft: jlong,
+    sentence: JString<'l>,
+    wake: JString<'l>,
+) -> jstring {
+    let out = with_draft(&mut env, draft, String::new(), |env, state| {
+        let (sentence, wake) = (string(env, &sentence), string(env, &wake));
+        let wake: Vec<&str> = wake.lines().map(str::trim).filter(|w| !w.is_empty()).collect();
+        let outcome = state.draft.hear(&sentence, &wake);
+        encode_outcome(state, outcome)
+    });
+    to_java(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftText<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong) -> jstring {
+    let out = with_draft(&mut env, draft, String::new(), |_, state| state.draft.text().to_string());
+    to_java(&mut env, &out)
+}
+
+/// What the draft waits for: 0 dictation, 1 a command, 2 a word said again, 3 a confirmation.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftMode<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong) -> jint {
+    with_draft(&mut env, draft, 0, |_, state| match () {
+        _ if state.pending.is_some() => 3,
+        _ if state.draft.is_respeaking() => 2,
+        _ if state.draft.is_listening() => 1,
+        _ => 0,
+    })
+}
+
+/// The word under review, or -1.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftReviewed<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong) -> jint {
+    with_draft(&mut env, draft, -1, |_, state| state.draft.reviewed().map_or(-1, |(word, _)| word as jint))
+}
+
+/// The next sentence is a command (the command button).
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftListen<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong) {
+    with_draft(&mut env, draft, (), |_, state| {
+        state.pending = None;
+        state.draft.listen()
+    })
+}
+
+/// Selects a word (a touch on it), without waiting for anything yet.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftSelect<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong, word: jint) {
+    with_draft(&mut env, draft, (), |_, state| {
+        state.pending = None;
+        state.draft.cancel();
+        state.draft.review(word.max(0) as usize, Vec::new())
+    })
+}
+
+/// The next sentence replaces this word.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftRespeak<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong, word: jint) -> jboolean {
+    with_draft(&mut env, draft, 0, |_, state| {
+        state.pending = None;
+        state.draft.respeak(word.max(0) as usize) as jboolean
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftDeleteWord<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong, word: jint) -> jboolean {
+    with_draft(&mut env, draft, 0, |_, state| {
+        state.pending = None;
+        (word >= 0 && state.draft.delete_word(word as usize)) as jboolean
+    })
+}
+
+/// Ends a review and any waiting (for a command, a word, a confirmation).
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftCancel<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong) {
+    with_draft(&mut env, draft, (), |_, state| {
+        state.pending = None;
+        state.draft.cancel()
+    })
+}
+
+/// Carries out the large deletion that was waiting; returns an outcome as `draftHear` does.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftConfirm<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong) -> jstring {
+    let out = with_draft(&mut env, draft, String::new(), |_, state| match state.pending.take() {
+        Some(command) => {
+            let outcome = state.draft.confirm(&command);
+            encode_outcome(state, outcome)
+        }
+        None => "U\tunknown".into(),
+    });
+    to_java(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftUndo<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong) -> jboolean {
+    with_draft(&mut env, draft, 0, |_, state| {
+        state.pending = None;
+        state.draft.undo() as jboolean
+    })
+}
+
+/// Empties the draft once its text was inserted.
+#[no_mangle]
+pub extern "system" fn Java_io_github_afzali_dicte_Native_draftClear<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, draft: jlong) {
+    with_draft(&mut env, draft, (), |_, state| *state = DraftState::default())
 }
 
 fn parse_rules(rules: &str) -> Vec<Replacement> {

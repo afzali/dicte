@@ -37,6 +37,51 @@ object Native {
      */
     external fun process(input: String, rules: String, flags: Int): String
 
+    // ---- the draft: dictated text held in the keyboard until the user inserts it
+
+    external fun draftNew(): Long
+
+    external fun draftFree(draft: Long)
+
+    /**
+     * Takes one recognised sentence: dictation is added to the draft, a sentence that starts with
+     * one of the wake words ([wake], one per line) is carried out as a command. Returns `T` (text),
+     * `E` (edited), `L` (the wake word alone: the next sentence is the command), `F` (a large
+     * deletion waits for [draftConfirm]), `H<TAB>done|pause|resume|next|previous|none` (for the
+     * keyboard itself) or `U<TAB>unknown|missing|ambiguous|target|choice|undo<TAB>word<TAB>count`
+     * (nothing was done).
+     */
+    external fun draftHear(draft: Long, sentence: String, wake: String): String
+
+    external fun draftText(draft: Long): String
+
+    /** What the draft waits for: 0 dictation, 1 a command, 2 a word said again, 3 a confirmation. */
+    external fun draftMode(draft: Long): Int
+
+    /** The selected word (counting whitespace-separated words from 0), or -1. */
+    external fun draftReviewed(draft: Long): Int
+
+    /** The next sentence is a command, as if the wake word had been said. */
+    external fun draftListen(draft: Long)
+
+    external fun draftSelect(draft: Long, word: Int)
+
+    /** The next sentence replaces this word. */
+    external fun draftRespeak(draft: Long, word: Int): Boolean
+
+    external fun draftDeleteWord(draft: Long, word: Int): Boolean
+
+    /** Ends a selection and any waiting. */
+    external fun draftCancel(draft: Long)
+
+    /** Carries out the deletion that was waiting; returns an outcome as [draftHear] does. */
+    external fun draftConfirm(draft: Long): String
+
+    external fun draftUndo(draft: Long): Boolean
+
+    /** Empties the draft once its text was inserted. */
+    external fun draftClear(draft: Long)
+
     /** Where the speaker models were unpacked. */
     external fun voiceInit(dir: String)
 

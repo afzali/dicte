@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 dicte-core = { workspace = true, features = ["files", "speaker"] }
 serde_json = "1"
 dicte-engine-tinyasr.workspace = true
+dicte-command.workspace = true
 jni = "0.21"
 anyhow.workspace = true
 log.workspace = true

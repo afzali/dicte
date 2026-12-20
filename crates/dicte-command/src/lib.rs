@@ -100,6 +100,8 @@ pub struct Draft {
     /// The word under review (index among the words of `text`) and its suggestions.
     focus: Option<(usize, Vec<String>)>,
     listening: bool,
+    /// The next sentence is the word under review, said again.
+    respeaking: bool,
 }
 
 impl Draft {
@@ -135,6 +137,52 @@ impl Draft {
         self.focus.as_ref().map(|(i, s)| (*i, s.as_slice()))
     }
 
+    /// The next sentence is a command, as if the wake word had been said (the command button).
+    pub fn listen(&mut self) {
+        self.listening = true;
+        self.respeaking = false;
+    }
+
+    /// Puts a word under review to be said again: the next sentence replaces it. Returns false
+    /// when there is no such word.
+    pub fn respeak(&mut self, word: usize) -> bool {
+        self.review(word, Vec::new());
+        self.respeaking = self.focus.is_some();
+        self.listening = false;
+        self.respeaking
+    }
+
+    /// True while the next sentence replaces the word under review.
+    pub fn is_respeaking(&self) -> bool {
+        self.respeaking
+    }
+
+    /// Ends a review, and waiting for a command or a word said again.
+    pub fn cancel(&mut self) {
+        self.focus = None;
+        self.listening = false;
+        self.respeaking = false;
+    }
+
+    /// Deletes one word (a touch on it). Returns false when there is no such word.
+    pub fn delete_word(&mut self, word: usize) -> bool {
+        let words = spans(&self.text);
+        let Some(&(start, _)) = words.get(word) else {
+            return false;
+        };
+        let next = match words.get(word + 1) {
+            Some(&(following, _)) => format!("{}{}", &self.text[..start], &self.text[following..]),
+            None => self.text[..start].trim_end_matches(' ').to_string(),
+        };
+        self.change(next);
+        true
+    }
+
+    /// Empties the draft after its text was inserted. This cannot be undone.
+    pub fn clear(&mut self) {
+        *self = Draft::default();
+    }
+
     /// Adds dictated text to the end.
     pub fn push(&mut self, text: &str) {
         let text = text.trim();
@@ -153,6 +201,17 @@ impl Draft {
     /// a wake word is carried out as a command. A sentence that starts with the wake word but is
     /// not a command is kept as text, wake word included, so nothing the user said is lost.
     pub fn hear(&mut self, sentence: &str, wake_words: &[&str]) -> Outcome {
+        if self.respeaking {
+            self.respeaking = false;
+            let said = sentence.trim().trim_matches(EDGE_MARKS).trim();
+            let Some((word, _)) = self.focus.clone().filter(|_| !said.is_empty()) else {
+                self.focus = None;
+                return Outcome::Unclear(Unclear::NotUnderstood);
+            };
+            let next = self.replaced(&spans(&self.text), word, word, said);
+            self.change(next);
+            return Outcome::Edited;
+        }
         if self.listening {
             self.listening = false;
             return match parse(sentence) {
@@ -200,7 +259,7 @@ impl Draft {
         match self.undo.pop() {
             Some(previous) => {
                 self.text = previous;
-                self.focus = None;
+                self.cancel();
                 true
             }
             None => false,
@@ -216,6 +275,7 @@ impl Draft {
         }
         self.undo.push(std::mem::replace(&mut self.text, next));
         self.focus = None;
+        self.respeaking = false;
     }
 
     fn run(&mut self, command: &Command, confirmed: bool) -> Outcome {
@@ -582,6 +642,41 @@ mod tests {
         assert_eq!(d.hear("میرزا، بعدی", WAKE), Outcome::Host(Command::Next));
         assert_eq!(d.hear("میرزا، هیچ‌کدوم", WAKE), Outcome::Host(Command::NoneOfThese));
         assert_eq!(d.text(), "سلام");
+    }
+
+    #[test]
+    fn touching_a_word() {
+        let mut d = draft("سلام محسن جان، خوبی؟");
+        // say it again: the next sentence replaces the word, punctuation around it stays
+        assert!(d.respeak(1));
+        assert_eq!(d.hear("محمد.", WAKE), Outcome::Edited);
+        assert_eq!(d.text(), "سلام محمد جان، خوبی؟");
+        assert!(!d.is_respeaking());
+        assert!(d.respeak(2));
+        assert_eq!(d.hear("عزیز", WAKE), Outcome::Edited);
+        assert_eq!(d.text(), "سلام محمد عزیز، خوبی؟");
+        // delete it
+        assert!(d.delete_word(1));
+        assert_eq!(d.text(), "سلام عزیز، خوبی؟");
+        assert!(d.delete_word(2));
+        assert_eq!(d.text(), "سلام عزیز،");
+        assert!(!d.delete_word(5));
+        assert!(!d.respeak(5));
+        // cancelling a respeak makes the next sentence text again
+        d.respeak(0);
+        d.cancel();
+        assert_eq!(d.hear("چطوری", WAKE), Outcome::Text);
+        assert_eq!(d.text(), "سلام عزیز، چطوری");
+    }
+
+    #[test]
+    fn the_command_button_stands_for_the_wake_word() {
+        let mut d = draft("فردا ساعت شش میام.");
+        d.listen();
+        assert_eq!(d.hear("شش رو بکن پنج", WAKE), Outcome::Edited);
+        assert_eq!(d.text(), "فردا ساعت پنج میام.");
+        d.clear();
+        assert!(d.is_empty() && !d.undo());
     }
 
     #[test]

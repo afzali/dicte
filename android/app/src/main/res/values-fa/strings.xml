@@ -16,6 +16,25 @@
     <string name="kb_backspace">پاک کردن</string>
     <string name="kb_enter">اینتر</string>
     <string name="kb_settings">تنظیمات دیکته</string>
+    <string name="kb_draft">پیش‌نویس</string>
+    <string name="kb_draft_hint">هرچه بگویید اینجا می‌ماند تا درجش کنید. بگویید «میرزا» و بعد تغییر را، یا کلمه‌ای را لمس کنید.</string>
+    <string name="kb_undo">برگردون</string>
+    <string name="kb_command">فرمان</string>
+    <string name="kb_clear">پاک</string>
+    <string name="kb_insert">درج</string>
+    <string name="kb_respeak">دوباره بگو</string>
+    <string name="kb_delete_word">حذف</string>
+    <string name="kb_close">✕</string>
+    <string name="kb_confirm_delete">همه‌ی این متن پاک شود؟</string>
+    <string name="kb_confirm_yes">پاک کن</string>
+    <string name="kb_confirm_no">نه</string>
+    <string name="kb_say_command">فرمان را بگویید…</string>
+    <string name="kb_say_word">کلمه‌ی درست را بگویید…</string>
+    <string name="kb_cmd_unknown">این فرمان را نفهمیدم</string>
+    <string name="kb_cmd_missing">«%1$s» در متن نیست</string>
+    <string name="kb_cmd_ambiguous">«%1$s» چند بار آمده؛ همان را که می‌خواهید لمس کنید</string>
+    <string name="kb_cmd_nothing_to_undo">چیزی برای برگرداندن نیست</string>
+    <string name="kb_cmd_no_choice">پیشنهادی برای انتخاب نیست</string>
 
     <string name="setup_title">شروع کار</string>
     <string name="step_keyboard">کیبورد دیکته را فعال کنید</string>

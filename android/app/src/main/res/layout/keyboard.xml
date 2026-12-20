@@ -43,6 +43,12 @@
             android:textColor="@color/muted"
             android:textSize="14sp" />
 
+        <TextView
+            android:id="@+id/draft_toggle"
+            style="@style/Chip"
+            android:layout_marginEnd="8dp"
+            android:text="@string/kb_draft" />
+
         <ImageButton
             android:id="@+id/settings"
             android:layout_width="52dp"
@@ -54,7 +60,151 @@
             android:tint="@color/muted" />
     </LinearLayout>
 
+    <LinearLayout
+        android:id="@+id/draft_panel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ScrollView
+            android:id="@+id/draft_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="88dp"
+            android:background="@drawable/bg_key"
+            android:fillViewport="true">
+
+            <TextView
+                android:id="@+id/draft_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/vazirmatn"
+                android:hint="@string/kb_draft_hint"
+                android:lineSpacingMultiplier="1.25"
+                android:paddingStart="12dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="8dp"
+                android:textAlignment="viewStart"
+                android:textColor="@color/ink"
+                android:textColorHint="@color/muted"
+                android:textDirection="firstStrong"
+                android:textSize="16sp" />
+        </ScrollView>
+
+        <LinearLayout
+            android:id="@+id/draft_actions"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/draft_undo"
+                style="@style/Chip"
+                android:text="@string/kb_undo" />
+
+            <TextView
+                android:id="@+id/draft_command"
+                style="@style/Chip"
+                android:layout_marginStart="6dp"
+                android:text="@string/kb_command" />
+
+            <TextView
+                android:id="@+id/draft_clear"
+                style="@style/Chip"
+                android:layout_marginStart="6dp"
+                android:text="@string/kb_clear" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/draft_insert"
+                style="@style/Chip.Accent"
+                android:text="@string/kb_insert" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/word_actions"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/word_label"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="@font/vazirmatn"
+                android:maxLines="1"
+                android:textAlignment="viewStart"
+                android:textColor="@color/ink"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/word_respeak"
+                style="@style/Chip"
+                android:text="@string/kb_respeak" />
+
+            <TextView
+                android:id="@+id/word_delete"
+                style="@style/Chip"
+                android:layout_marginStart="6dp"
+                android:text="@string/kb_delete_word" />
+
+            <TextView
+                android:id="@+id/word_close"
+                style="@style/Chip"
+                android:layout_marginStart="6dp"
+                android:text="@string/kb_close" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/confirm_actions"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="@font/vazirmatn"
+                android:maxLines="1"
+                android:text="@string/kb_confirm_delete"
+                android:textAlignment="viewStart"
+                android:textColor="@color/danger"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/confirm_yes"
+                style="@style/Chip"
+                android:text="@string/kb_confirm_yes"
+                android:textColor="@color/danger" />
+
+            <TextView
+                android:id="@+id/confirm_no"
+                style="@style/Chip"
+                android:layout_marginStart="6dp"
+                android:text="@string/kb_confirm_no" />
+        </LinearLayout>
+    </LinearLayout>
+
     <FrameLayout
+        android:id="@+id/mic_area"
         android:layout_width="match_parent"
         android:layout_height="124dp">
 

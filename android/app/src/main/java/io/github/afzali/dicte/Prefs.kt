@@ -29,6 +29,16 @@ class Prefs(context: Context) {
         get() = store.getBoolean("auto_return", false)
         set(value) = store.edit().putBoolean("auto_return", value).apply()
 
+    /** Hold dictated text in the keyboard, to correct it by voice or touch before inserting it. */
+    var draft: Boolean
+        get() = store.getBoolean("draft", false)
+        set(value) = store.edit().putBoolean("draft", value).apply()
+
+    /** Words that start a spoken command in the draft, one per line. */
+    var wakeWords: String
+        get() = store.getString("wake_words", null)?.takeIf { it.isNotBlank() } ?: "میرزا"
+        set(value) = store.edit().putString("wake_words", value).apply()
+
     var trailingSpace: Boolean
         get() = store.getBoolean("trailing_space", true)
         set(value) = store.edit().putBoolean("trailing_space", value).apply()

@@ -16,6 +16,25 @@
     <string name="kb_backspace">Delete</string>
     <string name="kb_enter">Enter</string>
     <string name="kb_settings">Dicte settings</string>
+    <string name="kb_draft">Draft</string>
+    <string name="kb_draft_hint">What you say stays here until you insert it. Say “Mirza” and what to change, or touch a word.</string>
+    <string name="kb_undo">Undo</string>
+    <string name="kb_command">Command</string>
+    <string name="kb_clear">Clear</string>
+    <string name="kb_insert">Insert</string>
+    <string name="kb_respeak">Say again</string>
+    <string name="kb_delete_word">Delete</string>
+    <string name="kb_close">✕</string>
+    <string name="kb_confirm_delete">Delete all of this?</string>
+    <string name="kb_confirm_yes">Delete</string>
+    <string name="kb_confirm_no">No</string>
+    <string name="kb_say_command">Say the command…</string>
+    <string name="kb_say_word">Say the right word…</string>
+    <string name="kb_cmd_unknown">I did not understand that command</string>
+    <string name="kb_cmd_missing">“%1$s” is not in the text</string>
+    <string name="kb_cmd_ambiguous">“%1$s” is there more than once; touch the one you mean</string>
+    <string name="kb_cmd_nothing_to_undo">Nothing to undo</string>
+    <string name="kb_cmd_no_choice">No suggestion to choose from</string>
 
     <string name="setup_title">Get started</string>
     <string name="step_keyboard">Turn on the Dicte keyboard</string>
