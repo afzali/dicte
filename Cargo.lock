@@ -1204,6 +1204,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "dicte-command"
+version = "0.5.2"
+
+[[package]]
 name = "dicte-core"
 version = "0.5.2"
 dependencies = [

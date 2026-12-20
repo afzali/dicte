@@ -1,0 +1,8 @@
+[package]
+name = "dicte-command"
+description = "Spoken editing commands for dictation: a draft that can be corrected by saying a wake word and what to change. No dependencies; builds for WebAssembly too."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
