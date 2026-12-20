@@ -169,4 +169,14 @@
     <string name="tr_fix_everywhere">Everywhere</string>
 
     <string name="about">Free software (GPL-3.0). Speech recognition by TinyASR, voice detection by Silero VAD, speaker recognition by polyvoice (WeSpeaker, pyannote), typeface Vazirmatn.</string>
+    <string name="kb_lips_keeping">● keeping lip data: %1$d</string>
+    <string name="lip_title">Lip data</string>
+    <string name="lip_keep">Keep mouth pictures with what I say</string>
+    <string name="lip_hint">For teaching the keyboard to read your lips. While the keyboard\'s camera is on, small grey pictures of your mouth are kept with the sentence you said. They stay on this phone until you export or delete them; nothing is kept in password fields.</string>
+    <string name="lip_none">Nothing kept yet.</string>
+    <string name="lip_status">%1$d sentences · %2$.1f MB</string>
+    <string name="lip_export">Export…</string>
+    <string name="lip_exporting">Exporting…</string>
+    <string name="lip_exported">Exported %1$d sentences.</string>
+    <string name="lip_export_failed">Could not export.</string>
 </resources>

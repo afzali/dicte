@@ -4,7 +4,9 @@
 //! every session before freeing the engine it came from.
 //!
 //! Recognition events travel back as one string, one event per line: `C<TAB>text` for a final
-//! sentence, `P<TAB>text` for text still being refined, `L<TAB>code` for a language switch.
+//! sentence, `P<TAB>text` for text still being refined, `L<TAB>code` for a language switch. A
+//! final sentence is preceded by its words, `W<TAB>start<TAB>end<TAB>confidence<TAB>word` each
+//! (seconds from the start of the session's audio), for pairing them with what the camera saw.
 //!
 //! Speakers: `voiceInit` points at the speaker models; `enroll` turns a reading into the user's
 //! voiceprint; a session started with a voiceprint keeps only the user's words. Recordings are
@@ -46,16 +48,23 @@ fn encode(events: Vec<EngineEvent>, gate: Option<&Gate>) -> String {
         .into_iter()
         .map(|e| match e {
             EngineEvent::Commit { text, words } => {
-                let text = match gate {
-                    Some(g) => dicte_core::voice::only_mine(g, text, words).0,
-                    None => text,
+                let (text, words) = match gate {
+                    Some(g) => dicte_core::voice::only_mine(g, text, words),
+                    None => (text, words),
                 };
-                format!("C\t{}", clean(&text))
+                let text = clean(&text);
+                if text.is_empty() {
+                    return String::new();
+                }
+                let mut lines: Vec<String> =
+                    words.iter().map(|w| format!("W\t{:.3}\t{:.3}\t{:.2}\t{}", w.start, w.end, w.confidence, clean(&w.text))).collect();
+                lines.push(format!("C\t{text}"));
+                lines.join("\n")
             }
             EngineEvent::Partial(t) => format!("P\t{}", clean(&t)),
             EngineEvent::Language(code) => format!("L\t{}", clean(&code)),
         })
-        .filter(|line| line != "C\t")
+        .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
 }

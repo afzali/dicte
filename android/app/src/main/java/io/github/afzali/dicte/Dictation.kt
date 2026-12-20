@@ -6,6 +6,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.io.File
 import kotlin.math.sqrt
 
@@ -42,6 +43,11 @@ class Dictation(
 
     @Volatile
     private var cancelled = false
+
+    // When the session's audio started, on the elapsed-real-time clock, judged from how much audio
+    // has arrived by now. Reads arrive late, never early, so the earliest estimate is the best.
+    private var fed = 0L
+    private var originMs = 0L
 
     private val worker = Thread({ run() }, "dicte-dictation")
 
@@ -94,6 +100,9 @@ class Dictation(
     }
 
     private fun feed(session: Long, buffer: ShortArray, n: Int) {
+        fed += n
+        val origin = SystemClock.elapsedRealtime() - fed * 1000L / RATE
+        if (originMs == 0L || origin < originMs) originMs = origin
         var sum = 0.0
         for (i in 0 until n) {
             val s = buffer[i] / 32768.0
@@ -106,7 +115,8 @@ class Dictation(
 
     private fun deliver(encoded: String) {
         if (encoded.isEmpty()) return
-        val events = Event.parse(encoded)
+        val origin = originMs
+        val events = Event.parse(encoded).map { if (it is Event.Commit) it.copy(originMs = origin) else it }
         main.post { listener.onEvents(events) }
     }
 

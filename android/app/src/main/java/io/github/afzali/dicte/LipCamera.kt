@@ -47,10 +47,11 @@ class LipCamera(private val context: Context, private val listener: Listener) {
     interface Listener {
         /**
          * Every frame, ON THE CAMERA THREAD: the mouth picture ([GRID_X] x [GRID_Y] grey values, row
-         * by row), or null when no face is in view, taken at [atMs] (elapsed real time). Returns
-         * how much the mouth moved, for [Stats.motion].
+         * by row), or null when no face is in view, taken at [atMs] (elapsed real time). [crop] is
+         * the same area in detail ([CROP] x [CROP] grey values) when [wantCrops] is set; its array is
+         * reused for the next frame. Returns how much the mouth moved, for [Stats.motion].
          */
-        fun onMouthFrame(grid: ByteArray?, atMs: Long): Float
+        fun onMouthFrame(grid: ByteArray?, crop: ByteArray?, atMs: Long): Float
 
         fun onCamera(stats: Stats)
 
@@ -82,6 +83,22 @@ class LipCamera(private val context: Context, private val listener: Listener) {
     val isOpen: Boolean
         get() = !closed
 
+    /** Also hand over a detailed picture of the mouth area with every frame (for recording). */
+    @Volatile
+    var wantCrops = false
+
+    /** How the sensor is turned relative to the phone held upright, in degrees clockwise. */
+    @Volatile
+    var sensorOrientation = 0
+        private set
+
+    /** True when the watched area is centred on the mouth; false when it is the whole face. */
+    @Volatile
+    var onMouth = false
+        private set
+
+    private val crop = ByteArray(CROP * CROP)
+
     /** Opens the front camera. [texture], if given, shows the picture (a small preview). */
     fun start(texture: SurfaceTexture?) {
         if (!closed) return
@@ -107,9 +124,10 @@ class LipCamera(private val context: Context, private val listener: Listener) {
                 else -> CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF
             }
             val active = traits.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-            // A small 4:3 picture is plenty for a mouth and keeps the phone cool.
+            sensorOrientation = traits.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+            // A modest 4:3 picture: enough detail in the mouth area, and the phone stays cool.
             val sizes = traits.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.YUV_420_888).orEmpty()
-            val size = sizes.filter { it.width * 3 == it.height * 4 && it.width >= 320 }.minByOrNull { it.width } ?: Size(640, 480)
+            val size = sizes.filter { it.width * 3 == it.height * 4 && it.width >= 640 }.minByOrNull { it.width } ?: Size(640, 480)
             val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
             this.reader = reader
             reader.setOnImageAvailableListener({ source ->
@@ -261,6 +279,7 @@ class LipCamera(private val context: Context, private val listener: Listener) {
         )
         faceSeen = true
         mouthSeen = mouth != null
+        onMouth = mouth != null
         region = if (mapped.width() >= GRID_X && mapped.height() >= GRID_Y) mapped else null
     }
 
@@ -289,7 +308,23 @@ class LipCamera(private val context: Context, private val listener: Listener) {
             }
             out
         }
-        val motion = listener.onMouthFrame(grid, time)
+        val detail = if (area != null && wantCrops) {
+            val plane = image.planes[0]
+            val pixels = plane.buffer
+            val limit = pixels.limit()
+            for (cy in 0 until CROP) {
+                val y = area.top + (cy * 2 + 1) * area.height() / (CROP * 2)
+                for (cx in 0 until CROP) {
+                    val x = area.left + (cx * 2 + 1) * area.width() / (CROP * 2)
+                    val at = y * plane.rowStride + x * plane.pixelStride
+                    crop[cy * CROP + cx] = if (at < limit) pixels.get(at) else 0
+                }
+            }
+            crop
+        } else {
+            null
+        }
+        val motion = listener.onMouthFrame(grid, detail, time)
         if (grid != null) {
             motionSum += motion
             motionFrames++
@@ -316,6 +351,9 @@ class LipCamera(private val context: Context, private val listener: Listener) {
         /** Size of the mouth picture; the native side (`dicte-visual`) expects exactly this. */
         const val GRID_X = 24
         const val GRID_Y = 16
+
+        /** Side of the detailed mouth picture kept for teaching a model. */
+        const val CROP = 96
         private const val REPORT_MS = 300L
     }
 }

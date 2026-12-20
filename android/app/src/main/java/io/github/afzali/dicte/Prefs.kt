@@ -44,6 +44,14 @@ class Prefs(context: Context) {
         get() = store.getBoolean("camera", false)
         set(value) = store.edit().putBoolean("camera", value).apply()
 
+    /**
+     * Keep what the camera saw of the mouth together with what was said (on this phone only), as
+     * material for teaching a lip-reading model. Off unless the user turns it on.
+     */
+    var lipData: Boolean
+        get() = store.getBoolean("lip_data", false)
+        set(value) = store.edit().putBoolean("lip_data", value).apply()
+
     var trailingSpace: Boolean
         get() = store.getBoolean("trailing_space", true)
         set(value) = store.edit().putBoolean("trailing_space", value).apply()

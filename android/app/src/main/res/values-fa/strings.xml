@@ -169,4 +169,14 @@
     <string name="tr_fix_everywhere">در همهٔ متن</string>
 
     <string name="about">نرم‌افزار آزاد (GPL-3.0). تشخیص گفتار با TinyASR، تشخیص صدا با Silero VAD، تشخیص گوینده با polyvoice (WeSpeaker و pyannote)، قلم وزیرمتن.</string>
+    <string name="kb_lips_keeping">● نگه‌داری داده‌ی لب: %1$d</string>
+    <string name="lip_title">داده‌ی لب</string>
+    <string name="lip_keep">تصویر دهان را همراه گفته‌هایم نگه دار</string>
+    <string name="lip_hint">برای اینکه کیبورد لب‌خوانیِ شما را یاد بگیرد. وقتی دوربین کیبورد روشن است، تصویرهای کوچک و خاکستری از دهان شما همراه جمله‌ای که گفته‌اید نگه داشته می‌شود. این‌ها فقط روی همین گوشی می‌مانند تا خودتان خروجی بگیرید یا پاکشان کنید؛ در فیلدهای رمز چیزی نگه داشته نمی‌شود.</string>
+    <string name="lip_none">هنوز چیزی نگه داشته نشده.</string>
+    <string name="lip_status">%1$d جمله · %2$.1f مگابایت</string>
+    <string name="lip_export">خروجی…</string>
+    <string name="lip_exporting">در حال خروجی گرفتن…</string>
+    <string name="lip_exported">%1$d جمله خروجی گرفته شد.</string>
+    <string name="lip_export_failed">خروجی گرفتن نشد.</string>
 </resources>

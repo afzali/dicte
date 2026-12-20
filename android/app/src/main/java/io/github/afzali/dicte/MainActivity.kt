@@ -80,6 +80,30 @@ class MainActivity : Activity() {
         bindSwitch(R.id.auto_return, prefs.autoReturn) { prefs.autoReturn = it }
         bindSwitch(R.id.trailing_space, prefs.trailingSpace) { prefs.trailingSpace = it }
         bindSwitch(R.id.keep_history, prefs.keepHistory) { prefs.keepHistory = it }
+        bindSwitch(R.id.lip_data, prefs.lipData) { prefs.lipData = it }
+        findViewById<Button>(R.id.lip_export).setOnClickListener {
+            val save = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/zip")
+                .putExtra(Intent.EXTRA_TITLE, "dicte-lips.zip")
+            startActivityForResult(save, SAVE_LIPS)
+        }
+        findViewById<Button>(R.id.lip_clear).setOnClickListener { button ->
+            // Two taps: the first one arms the button.
+            if (button.tag == true) {
+                LipData.clear(this)
+                button.tag = false
+                (button as Button).setText(R.string.clear_all)
+                showLipData()
+            } else {
+                button.tag = true
+                (button as Button).setText(R.string.tap_again)
+                button.postDelayed({
+                    button.tag = false
+                    button.setText(R.string.clear_all)
+                }, 3000)
+            }
+        }
         bindSwitch(R.id.verb_zwnj, prefs.verbZwnj) { prefs.verbZwnj = it }
         bindSwitch(R.id.suffix_zwnj, prefs.suffixZwnj) { prefs.suffixZwnj = it }
         bindSwitch(R.id.persian_punctuation, prefs.persianPunctuation) { prefs.persianPunctuation = it }
@@ -177,6 +201,35 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
         if (requestCode == PICK_AUDIO && resultCode == RESULT_OK && uri != null) startFile(uri)
+        if (requestCode == SAVE_LIPS && resultCode == RESULT_OK && uri != null) exportLips(uri)
+    }
+
+    // ---- lip data
+
+    private fun showLipData() {
+        val (count, bytes) = LipData.size(this)
+        findViewById<TextView>(R.id.lip_status).text =
+            if (count == 0) getString(R.string.lip_none)
+            else getString(R.string.lip_status, count, bytes / (1024f * 1024f))
+        val has = if (count == 0) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.lip_export).visibility = has
+        findViewById<View>(R.id.lip_clear).visibility = has
+    }
+
+    /** Writes the kept mouth pictures to the place the user picked. */
+    private fun exportLips(uri: Uri) {
+        val status = findViewById<TextView>(R.id.lip_status)
+        status.setText(R.string.lip_exporting)
+        Thread {
+            val done = try {
+                contentResolver.openOutputStream(uri)?.use { LipData.export(this, it) } ?: -1
+            } catch (e: Exception) {
+                -1
+            }
+            poller.post {
+                if (done < 0) status.setText(R.string.lip_export_failed) else status.text = getString(R.string.lip_exported, done)
+            }
+        }.start()
     }
 
     // ---- your voice
@@ -331,6 +384,7 @@ class MainActivity : Activity() {
         showHistory()
         showVoice()
         showTranscripts()
+        showLipData()
         if (FileJob.handle != 0L) poller.post(poll)
     }
 
@@ -353,6 +407,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val PICK_AUDIO = 7
+        private const val SAVE_LIPS = 8
     }
 
     // ---- set-up steps

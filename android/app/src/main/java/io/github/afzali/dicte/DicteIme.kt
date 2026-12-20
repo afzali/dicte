@@ -22,6 +22,9 @@ import android.view.LayoutInflater
 import android.view.TextureView
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.text.InputType
+import android.view.WindowManager
+import org.json.JSONObject
 import android.view.inputmethod.InputMethodManager
 import android.widget.ImageButton
 import android.widget.ScrollView
@@ -65,6 +68,10 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
     private var lipsPrompt: TextView? = null
 
     private var camera: LipCamera? = null
+
+    // Keeps mouth pictures with what was said, while the user has that turned on (see [LipData]).
+    @Volatile
+    private var recorder: LipRecorder? = null
     private var shown = false
     private val main = Handler(Looper.getMainLooper())
 
@@ -266,6 +273,7 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
             when (event) {
                 is Event.Partial -> input.setComposingText(event.text, 1)
                 is Event.Commit -> {
+                    keepLips(event)
                     val sentence = Native.process(event.text, prefs.encodedRules, prefs.writingFlags)
                     if (sentence.isNotBlank()) {
                         spoken += sentence
@@ -325,12 +333,56 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
         showCameraInfo()
         cameraInfo?.visibility = View.VISIBLE
         lipsTrain?.visibility = View.VISIBLE
-        camera = LipCamera(this, this).also { it.start(texture) }
+        // Nothing is kept from a password field, or where the app asked for no learning.
+        if (prefs.lipData && !sensitive()) recorder = LipRecorder(this)
+        camera = LipCamera(this, this).also {
+            it.wantCrops = recorder != null
+            it.start(texture)
+        }
+    }
+
+    /** True for fields whose content should leave no trace: passwords, private browsing. */
+    private fun sensitive(): Boolean {
+        val info = currentInputEditorInfo ?: return false
+        if ((info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true
+        val kind = info.inputType and InputType.TYPE_MASK_CLASS
+        val variation = info.inputType and InputType.TYPE_MASK_VARIATION
+        return when (kind) {
+            InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
+    }
+
+    /** How the picture is turned, for whoever reads the kept pictures later. */
+    private fun pictureMeta(): JSONObject {
+        @Suppress("DEPRECATION")
+        val turned = getSystemService(WindowManager::class.java).defaultDisplay.rotation * 90
+        return JSONObject()
+            .put("sensor_orientation", camera?.sensorOrientation ?: 0)
+            .put("display_rotation", turned)
+            .put("region", if (camera?.onMouth == true) "mouth" else "face")
+            .put("language", spokenLanguage)
+    }
+
+    /** Keeps the mouth pictures taken while [event]'s sentence was said, if the user wants that. */
+    private fun keepLips(event: Event.Commit) {
+        val recorder = recorder ?: return
+        if (event.originMs == 0L || event.words.isEmpty()) return
+        val words = event.words.map {
+            LipRecorder.Word(it.text, event.originMs + (it.start * 1000).toLong(), event.originMs + (it.end * 1000).toLong(), it.confidence)
+        }
+        recorder.save(words.first().startMs - AROUND_MS, words.last().endMs + AROUND_MS, event.text, "voiced", words, pictureMeta())
+        showCameraInfo()
     }
 
     private fun stopCamera() {
         camera?.stop()
         camera = null
+        recorder?.close()
+        recorder = null
         teach(-1)
         cameraView?.visibility = View.GONE
         cameraInfo?.visibility = View.GONE
@@ -338,7 +390,10 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
     }
 
     private fun showCameraInfo() {
-        cameraInfo?.text = if (lipLine.isEmpty()) cameraLine else "$cameraLine\n$lipLine"
+        val lines = mutableListOf(cameraLine)
+        if (lipLine.isNotEmpty()) lines += lipLine
+        recorder?.let { lines += getString(R.string.kb_lips_keeping, it.saved) }
+        cameraInfo?.text = lines.joinToString("\n")
     }
 
     // ---- lips: silent phrases, taught by the user and matched against the mouth's movement
@@ -360,14 +415,22 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
         lipsTrain?.alpha = if (teaching != null) 1f else 0.7f
     }
 
-    override fun onMouthFrame(grid: ByteArray?, atMs: Long): Float {
+    override fun onMouthFrame(grid: ByteArray?, crop: ByteArray?, atMs: Long): Float {
+        if (crop != null) recorder?.frame(crop, atMs)
         val lips = lips()
         when (Native.lipsPush(lips, grid ?: NO_FACE, atMs)) {
             1 -> mouthMovedAt = atMs
             2 -> {
                 val phrase = teaching
                 if (phrase != null) {
-                    if (Native.lipsRecord(lips, phrase) > 0) main.post { onExample(phrase) }
+                    if (Native.lipsRecord(lips, phrase) > 0) {
+                        // A silent example whose text is known: the rarest material there is.
+                        val from = mouthMovedAt
+                        main.post {
+                            recorder?.save(from - AROUND_MS, atMs, phrase, "silent", emptyList(), pictureMeta())
+                            onExample(phrase)
+                        }
+                    }
                 } else if (loudAt < mouthMovedAt - 300) {
                     // Nothing was heard while the mouth moved: it was said silently.
                     val found = Native.lipsRecognise(lips)
@@ -509,6 +572,7 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
                 is Event.Partial -> partial = event.text
                 is Event.Commit -> {
                     partial = ""
+                    keepLips(event)
                     val sentence = Native.process(event.text, prefs.encodedRules, prefs.writingFlags)
                     if (sentence.isNotBlank()) {
                         note = null
@@ -667,6 +731,9 @@ class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
     private companion object {
         /** Loudness (0..1 RMS) above which the microphone is hearing speech rather than a room. */
         const val SPEECH_LEVEL = 0.02f
+
+        /** Pictures kept before and after a sentence, in milliseconds: the mouth starts early. */
+        private const val AROUND_MS = 300L
 
         /** Silent examples asked for per phrase when teaching. */
         const val EXAMPLES = 3

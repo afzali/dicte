@@ -147,8 +147,14 @@ object Native {
 }
 
 sealed class Event {
-    /** A final sentence. */
-    data class Commit(val text: String) : Event()
+    /** A recognised word: when it was said (seconds from the start of the session's audio) and how sure the model was (0..1). */
+    data class Word(val text: String, val start: Float, val end: Float, val confidence: Float)
+
+    /**
+     * A final sentence, with its words. [originMs] is when the session's audio started, on the
+     * elapsed-real-time clock (0 if unknown), so a word can be placed among camera frames.
+     */
+    data class Commit(val text: String, val words: List<Word> = emptyList(), val originMs: Long = 0L) : Event()
 
     /** Text still being refined; replaces the previous one. */
     data class Partial(val text: String) : Event()
@@ -156,14 +162,28 @@ sealed class Event {
     data class Language(val code: String) : Event()
 
     companion object {
-        fun parse(encoded: String): List<Event> = encoded.lineSequence().mapNotNull { line ->
-            val text = line.substringAfter('\t', "")
-            when (line.substringBefore('\t')) {
-                "C" -> Commit(text)
-                "P" -> Partial(text)
-                "L" -> Language(text)
-                else -> null
+        fun parse(encoded: String): List<Event> {
+            val events = mutableListOf<Event>()
+            // `W` lines belong to the `C` line that follows them.
+            var words = mutableListOf<Word>()
+            for (line in encoded.lineSequence()) {
+                val text = line.substringAfter('\t', "")
+                when (line.substringBefore('\t')) {
+                    "W" -> {
+                        val parts = text.split('\t', limit = 4)
+                        if (parts.size == 4) {
+                            words += Word(parts[3], parts[0].toFloatOrNull() ?: 0f, parts[1].toFloatOrNull() ?: 0f, parts[2].toFloatOrNull() ?: 0f)
+                        }
+                    }
+                    "C" -> {
+                        events += Commit(text, words)
+                        words = mutableListOf()
+                    }
+                    "P" -> events += Partial(text)
+                    "L" -> events += Language(text)
+                }
             }
-        }.toList()
+            return events
+        }
     }
 }
