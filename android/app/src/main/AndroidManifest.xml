@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- The only permission. There is deliberately no INTERNET permission: the app cannot
-         send anything anywhere. -->
+    <!-- There is deliberately no INTERNET permission: the app cannot send anything anywhere. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Optional, asked for only when the user turns the camera on in the keyboard: frames are
+         looked at in memory (where the mouth is, how much it moves) and never stored. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -29,6 +33,13 @@
 
         <activity
             android:name=".PickerActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Dicte.Invisible" />
+
+        <activity
+            android:name=".CameraPermissionActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""

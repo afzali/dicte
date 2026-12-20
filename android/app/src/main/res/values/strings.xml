@@ -16,6 +16,13 @@
     <string name="kb_backspace">Delete</string>
     <string name="kb_enter">Enter</string>
     <string name="kb_settings">Dicte settings</string>
+    <string name="kb_camera">Camera</string>
+    <string name="kb_camera_starting">Opening the camera…</string>
+    <string name="kb_camera_stats">%1$.0f frames/s\nFace: %2$s\nMouth: %3$s\nMovement: %4$.1f</string>
+    <string name="kb_camera_yes">found</string>
+    <string name="kb_camera_no">not found</string>
+    <string name="kb_camera_unsupported">this phone does not report it</string>
+    <string name="kb_camera_failed">Camera: %1$s</string>
     <string name="kb_draft">Draft</string>
     <string name="kb_draft_hint">What you say stays here until you insert it. Say “Mirza” and what to change, or touch a word.</string>
     <string name="kb_undo">Undo</string>

@@ -16,6 +16,13 @@
     <string name="kb_backspace">پاک کردن</string>
     <string name="kb_enter">اینتر</string>
     <string name="kb_settings">تنظیمات دیکته</string>
+    <string name="kb_camera">دوربین</string>
+    <string name="kb_camera_starting">در حال باز کردن دوربین…</string>
+    <string name="kb_camera_stats">%1$.0f فریم در ثانیه\nصورت: %2$s\nدهان: %3$s\nحرکت: %4$.1f</string>
+    <string name="kb_camera_yes">پیدا شد</string>
+    <string name="kb_camera_no">پیدا نشد</string>
+    <string name="kb_camera_unsupported">این گوشی گزارش نمی‌دهد</string>
+    <string name="kb_camera_failed">دوربین: %1$s</string>
     <string name="kb_draft">پیش‌نویس</string>
     <string name="kb_draft_hint">هرچه بگویید اینجا می‌ماند تا درجش کنید. بگویید «میرزا» و بعد تغییر را، یا کلمه‌ای را لمس کنید.</string>
     <string name="kb_undo">برگردون</string>

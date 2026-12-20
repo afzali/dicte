@@ -3,6 +3,7 @@ package io.github.afzali.dicte
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.text.SpannableStringBuilder
@@ -15,6 +16,7 @@ import android.text.style.ForegroundColorSpan
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.TextureView
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -32,7 +34,7 @@ import java.io.File
  * (the wake word, then what to change) or by touching a word, and goes into the field when the
  * user inserts it.
  */
-class DicteIme : InputMethodService(), Dictation.Listener {
+class DicteIme : InputMethodService(), Dictation.Listener, LipCamera.Listener {
     private lateinit var prefs: Prefs
     private lateinit var history: HistoryDb
 
@@ -51,6 +53,12 @@ class DicteIme : InputMethodService(), Dictation.Listener {
     private var wordLabel: TextView? = null
     private var confirmActions: View? = null
     private var draftCommand: TextView? = null
+    private var cameraToggle: TextView? = null
+    private var cameraView: TextureView? = null
+    private var cameraInfo: TextView? = null
+
+    private var camera: LipCamera? = null
+    private var shown = false
 
     private var dictation: Dictation? = null
     private val spoken = mutableListOf<String>()
@@ -80,6 +88,7 @@ class DicteIme : InputMethodService(), Dictation.Listener {
 
     override fun onDestroy() {
         dictation?.cancel()
+        stopCamera()
         if (draft != 0L) Native.draftFree(draft)
         draft = 0L
         Engine.removeObserver(onEngine)
@@ -108,6 +117,31 @@ class DicteIme : InputMethodService(), Dictation.Listener {
         draftText?.movementMethod = LinkMovementMethod.getInstance()
         draftText?.highlightColor = 0
         setUpDraft(view)
+        cameraToggle = view.findViewById(R.id.camera_toggle)
+        cameraView = view.findViewById(R.id.camera_view)
+        cameraInfo = view.findViewById(R.id.camera_info)
+        cameraToggle?.setOnClickListener {
+            if (!hasCamera()) {
+                // A keyboard cannot ask for permissions itself; this asks and turns the camera on.
+                startActivity(Intent(this, CameraPermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } else {
+                prefs.camera = !prefs.camera
+                if (prefs.camera) startCamera() else stopCamera()
+                render()
+            }
+        }
+        cameraView?.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) = startCamera()
+
+            override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+
+            override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                stopCamera()
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+        }
 
         mic?.setOnClickListener {
             when {
@@ -143,13 +177,17 @@ class DicteIme : InputMethodService(), Dictation.Listener {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        shown = true
         render()
+        startCamera()
         if (prefs.autoStart && dictation == null && !restarting) startListening()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         wantsToListen = false
+        shown = false
         stopListening()
+        stopCamera()
         super.onFinishInputView(finishingInput)
     }
 
@@ -238,6 +276,48 @@ class DicteIme : InputMethodService(), Dictation.Listener {
         spoken.clear()
         render(error)
         if (error == null && !cancelled && prefs.autoReturn && text.isNotBlank()) switchKeyboard()
+    }
+
+    // ---- the camera
+
+    private fun hasCamera() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    /** Opens the camera if it is wanted, allowed, and the keyboard and its preview are on screen. */
+    private fun startCamera() {
+        if (!shown || !prefs.camera || !hasCamera() || camera != null) return
+        val view = cameraView ?: return
+        view.visibility = View.VISIBLE
+        // The preview's surface comes a moment after the view is shown; its listener calls back.
+        val texture = view.surfaceTexture ?: return
+        cameraInfo?.text = getString(R.string.kb_camera_starting)
+        cameraInfo?.visibility = View.VISIBLE
+        camera = LipCamera(this, this).also { it.start(texture) }
+    }
+
+    private fun stopCamera() {
+        camera?.stop()
+        camera = null
+        cameraView?.visibility = View.GONE
+        cameraInfo?.visibility = View.GONE
+    }
+
+    override fun onCamera(stats: LipCamera.Stats) {
+        val found = { yes: Boolean -> getString(if (yes) R.string.kb_camera_yes else R.string.kb_camera_no) }
+        cameraInfo?.text = getString(
+            R.string.kb_camera_stats,
+            stats.framesPerSecond,
+            if (stats.findsFaces) found(stats.face) else getString(R.string.kb_camera_unsupported),
+            if (stats.findsFaces && stats.face) found(stats.mouth) else "-",
+            stats.motion,
+        )
+    }
+
+    override fun onCameraError(message: String) {
+        // Keep the message on screen: whether a keyboard may use the camera is what is being tried.
+        camera = null
+        cameraView?.visibility = View.GONE
+        cameraInfo?.text = getString(R.string.kb_camera_failed, message)
+        cameraInfo?.visibility = View.VISIBLE
     }
 
     // ---- the draft
@@ -446,6 +526,7 @@ class DicteIme : InputMethodService(), Dictation.Listener {
 
     private fun render(error: String? = null) {
         renderDraft()
+        cameraToggle?.alpha = if (prefs.camera && hasCamera()) 1f else 0.45f
         val listening = dictation != null
         val state = Engine.state
         val waiting = if (prefs.draft && draft != 0L) Native.draftMode(draft) else 0

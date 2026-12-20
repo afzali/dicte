@@ -39,6 +39,11 @@ class Prefs(context: Context) {
         get() = store.getString("wake_words", null)?.takeIf { it.isNotBlank() } ?: "میرزا"
         set(value) = store.edit().putString("wake_words", value).apply()
 
+    /** Watch the user's mouth with the front camera while the keyboard is open. */
+    var camera: Boolean
+        get() = store.getBoolean("camera", false)
+        set(value) = store.edit().putBoolean("camera", value).apply()
+
     var trailingSpace: Boolean
         get() = store.getBoolean("trailing_space", true)
         set(value) = store.edit().putBoolean("trailing_space", value).apply()
